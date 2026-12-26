@@ -209,12 +209,28 @@ class ReplyLocalModel extends ChangeNotifier {
   });
 
   Future<void> remove() => _operate(() async {
-    if (await channel.invokeMethod<bool>('remove') != true) {
-      throw const FormatException('模型删除失败');
-    }
-    verified = installed = _available = false;
-    error = null;
+    final wasAvailable = _available;
+    final wasVerified = verified;
+    status = '正在卸载本地模型';
+    // Stop new requests and invalidate queued scores before the native worker
+    // waits for an in-progress inference, closes its session and deletes v4.zip.
+    verified = _available = false;
     revision.value++;
+    notifyListeners();
+    try {
+      final removed = await channel.invokeMethod<bool>('remove');
+      if (removed != true || _active.existsSync()) {
+        throw StateError('remove');
+      }
+      installed = false;
+      error = null;
+    } catch (_) {
+      installed = _active.existsSync();
+      _available = installed && wasAvailable;
+      verified = _available && wasVerified;
+      revision.value++;
+      throw const FormatException('本地模型卸载失败，请重试');
+    }
   });
 
   Future<void> release() async {

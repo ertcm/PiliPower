@@ -287,7 +287,9 @@ class _ReplyFilterPageState extends State<ReplyFilterPage> {
                 ? '鱼八股 v4 · ${local.verified ? '推理正常' : '已安装'}'
                 : local.busy
                 ? '正在处理模型'
-                : '可选下载 · 7.2 MiB',
+                : local.installed
+                ? '模型不可用 · 可测试或卸载'
+                : '可选下载或导入 · 7.2 MiB',
             () => _go(.model),
           ),
         _nav(
@@ -544,6 +546,22 @@ class _ReplyFilterPageState extends State<ReplyFilterPage> {
     ];
   }
 
+  Future<void> _uninstallModel() async {
+    final m = service.model;
+    if (m.busy || !m.installed) return;
+    if (!await _confirm(
+      '卸载鱼八股 v4？',
+      '仅移除应用内的模型文件，保留词库、名单、过滤设置和自己导入的原始 ZIP。'
+          '\n\n智能混合将继续使用规则，纯 AI 将暂停正文识别。之后可以重新下载或导入。',
+      '卸载',
+    )) {
+      return;
+    }
+    if (!mounted || m.busy || !m.installed) return;
+    await m.remove();
+    if (!m.installed && m.error == null) _toast('已卸载本地模型');
+  }
+
   List<Widget> _model() {
     final m = service.model;
     return [
@@ -554,10 +572,12 @@ class _ReplyFilterPageState extends State<ReplyFilterPage> {
           subtitle: Text(
             !m.supported
                 ? '此设备不支持本地推理'
+                : m.busy
+                ? '处理模型中'
                 : m.available
                 ? m.verified
                       ? '已通过本机推理验证 · 7.2 MiB'
-                      : '已安装 · 首次使用时校验'
+                      : '已安装 · 7.2 MiB，首次使用时校验'
                 : m.installed
                 ? '模型不可用'
                 : '尚未安装 · 约 7.2 MiB',
@@ -604,8 +624,17 @@ class _ReplyFilterPageState extends State<ReplyFilterPage> {
                 label: Text(m.installed ? '重新下载' : '下载模型'),
               ),
               OutlinedButton(onPressed: m.pick, child: const Text('导入 ZIP')),
-              if (m.installed)
+              if (m.installed) ...[
                 OutlinedButton(onPressed: m.check, child: const Text('测试模型')),
+                OutlinedButton.icon(
+                  onPressed: _uninstallModel,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Theme.of(context).colorScheme.error,
+                  ),
+                  icon: const Icon(Icons.delete_outline, size: 18),
+                  label: const Text('卸载模型'),
+                ),
+              ],
             ],
           ]),
         const SizedBox(height: 6),
@@ -681,21 +710,6 @@ class _ReplyFilterPageState extends State<ReplyFilterPage> {
           },
         ),
       ),
-      if (m.installed)
-        ListTile(
-          leading: const Icon(Icons.delete_outline),
-          title: const Text('删除本地模型'),
-          enabled: !m.busy,
-          onTap: () async {
-            if (await _confirm(
-              '删除本地模型？',
-              '混合模式将只用规则判断。纯 AI 模式将暂停正文识别。',
-              '删除',
-            )) {
-              await m.remove();
-            }
-          },
-        ),
     ];
   }
 

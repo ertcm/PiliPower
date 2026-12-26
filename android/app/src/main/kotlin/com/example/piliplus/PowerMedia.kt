@@ -23,16 +23,46 @@ internal class PowerMedia(engine: FlutterEngine) {
         channel.setMethodCallHandler { call, result ->
             if (call.method != "codecSupport") return@setMethodCallHandler result.notImplemented()
             worker.execute {
-                val answer = runCatching {
-                    val types = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
-                        .filterNot { it.isEncoder }.flatMap { it.supportedTypes.toList() }
-                        .map { it.lowercase() }.toSet()
-                    mapOf("AVC" to ("video/avc" in types), "HEVC" to ("video/hevc" in types),
-                        "AV1" to ("video/av01" in types), "DVH1" to ("video/dolby-vision" in types))
-                }.getOrNull()
+                val answer = runCatching { codecSupport() }.getOrNull()
                 main.post { if (!closed) result.success(answer) }
             }
         }
+    }
+
+    // A platform MIME match can be software-only. libmpv still supports that
+    // stream, but its MediaCodec path must not be probed in automatic mode.
+    private fun codecSupport(): Map<String, Boolean> {
+        val decoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+            .filterNot { it.isEncoder }
+        val answer = mutableMapOf<String, Boolean>()
+        for ((name, mime) in mapOf(
+            "AVC" to "video/avc", "HEVC" to "video/hevc",
+            "AV1" to "video/av01", "DVH1" to "video/dolby-vision",
+        )) {
+            val matches = decoders.filter { codec ->
+                codec.supportedTypes.any { it.equals(mime, ignoreCase = true) }
+            }
+            answer[name] = matches.isNotEmpty()
+            // If a vendor reports ambiguous flags, let mpv decide. On older
+            // devices only treat well-known Android software codecs as such.
+            val hardware = matches.map { info ->
+                if (Build.VERSION.SDK_INT >= 29) {
+                    when {
+                        info.isHardwareAccelerated -> true
+                        info.isSoftwareOnly -> false
+                        else -> null
+                    }
+                } else {
+                    val id = info.name.lowercase()
+                    if (id.startsWith("omx.google.") || id.startsWith("c2.android.")) false else null
+                }
+            }
+            when {
+                true in hardware -> answer["$name.hw"] = true
+                hardware.all { it == false } -> answer["$name.hw"] = false
+            }
+        }
+        return answer
     }
 
     fun close() {

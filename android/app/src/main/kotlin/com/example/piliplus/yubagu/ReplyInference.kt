@@ -84,7 +84,11 @@ class ReplyInference(context: Context, engine: FlutterEngine) {
                         "check" -> { loaded().probe(); true }
                         "score" -> loaded().score(texts)
                         "release" -> { release(); true }
-                        else -> { release(); !active.exists() || active.delete() }
+                        "remove" -> {
+                            release()
+                            !active.exists() || active.delete()
+                        }
+                        else -> error("unsupported method")
                     }
                     if (model != null && !closed) {
                         idle = tasks.schedule({ release() }, 60, TimeUnit.SECONDS)

@@ -36,6 +36,7 @@ import 'package:PiliPlus/pages/video/widgets/time_battery_mixin.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/video_codecs.dart';
 import 'package:PiliPlus/services/shutdown_timer_service.dart'
     show shutdownTimerService, ShutdownPanel;
 import 'package:PiliPlus/utils/accounts.dart';
@@ -689,6 +690,10 @@ class HeaderControlState extends State<HeaderControl>
     required NativePlayer player,
   }) {
     final hwdec = player.getProperty('hwdec-current');
+    final decoder = playbackDecoderLabel(
+      player.getProperty('video-format'),
+      hwdec,
+    );
     final volume = player.getProperty('volume');
     showDialog(
       context: context,
@@ -712,6 +717,12 @@ class HeaderControlState extends State<HeaderControl>
                       onTap: () => Utils.copyText(
                         'Resolution\n${state.width}x${state.height}',
                       ),
+                    ),
+                    ListTile(
+                      dense: true,
+                      title: const Text('当前视频解码'),
+                      subtitle: Text(decoder),
+                      onTap: () => Utils.copyText(decoder),
                     ),
                     ListTile(
                       dense: true,
@@ -761,9 +772,9 @@ class HeaderControlState extends State<HeaderControl>
                     ),
                     ListTile(
                       dense: true,
-                      title: const Text('hwdec'),
-                      subtitle: Text(hwdec),
-                      onTap: () => Utils.copyText('hwdec\n$hwdec'),
+                      title: const Text('hwdec-current'),
+                      subtitle: Text(hwdec.isEmpty ? '暂未就绪' : hwdec),
+                      onTap: () => Utils.copyText('hwdec-current\n$hwdec'),
                     ),
                   ],
                 ),
@@ -1016,7 +1027,12 @@ class HeaderControlState extends State<HeaderControl>
                               SmartDialog.showToast("解码已变为：${format.name}");
                             },
                             contentPadding: const .symmetric(horizontal: 20),
-                            title: Text(format.description),
+                            title: Text(
+                              format != VideoDecodeFormatType.DVH1 &&
+                                      tvVideoCodecs.hardware[format] == false
+                                  ? '${format.description} · 未检测到硬解'
+                                  : format.description,
+                            ),
                             subtitle: Text(item, style: subTitleStyle),
                             trailing: isCurr
                                 ? Icon(Icons.done, color: colorScheme.primary)

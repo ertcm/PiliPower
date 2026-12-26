@@ -88,6 +88,17 @@ abstract final class VodLabels {
   );
   static int status(String message) =>
       int.tryParse(_http.firstMatch(message)?.group(1) ?? '') ?? 0;
+  static final _videoDecoderError = RegExp(
+    r"^Failed to initialize a decoder for codec '(av1|h264|hevc)'\.?$",
+  );
+
+  static bool videoDecoderFailed(String message, String? sourceCodec) {
+    final failed = _videoDecoderError.firstMatch(message)?.group(1);
+    if (failed == null) return false;
+    final selected = codec(sourceCodec);
+    return selected == 'none' || selected == codec(failed);
+  }
+
   static String problem(String message) {
     // URLs can contain "timeout", "tls", etc. in CDN query parameters.
     final v = message.replaceAll(_url, ' ').toLowerCase();
@@ -106,7 +117,8 @@ abstract final class VodLabels {
     }
     if (v.contains('could not open codec') ||
         v.contains('decoder failed') ||
-        v.contains('failed to initialize decoder')) {
+        v.contains('failed to initialize decoder') ||
+        v.contains('failed to initialize a decoder')) {
       return 'decoder';
     }
     if (v.contains('failed to open') ||

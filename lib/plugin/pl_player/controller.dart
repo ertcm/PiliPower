@@ -32,6 +32,7 @@ import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/play_url_refresh.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/session_buffer.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/track_routes.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/video_codecs.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/vod_diagnostics.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/playback_watchdog.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/frame_guard.dart';
@@ -1098,6 +1099,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   Future<Player> _initPlayer() async {
     assert(_videoPlayerController == null);
+    if (Platform.isAndroid && hwdec != null && hwdec != 'no') {
+      // VOD normally shares an already completed query. Do not add another
+      // wait for late vendor services, live streams or local files.
+      unawaited(tvVideoCodecs.probe());
+    }
     final opt = {
       'video-sync': Pref.videoSync,
       if (Platform.isAndroid) 'ao': Pref.audioOutput,
@@ -1184,6 +1190,17 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       if (isAnim && superResolutionType.value != .disable) {
         await setShader();
       }
+    }
+
+    if (Platform.isAndroid && tvVideoCodecs.hardware.containsValue(false)) {
+      // One player is reused across qualities and videos. Limit eligibility
+      // by codec, so an AV1 software path never disables AVC/HEVC hardware.
+      final allowed = androidHwdecCodecs(
+        player.getProperty('hwdec-codecs'),
+        hwdec,
+        tvVideoCodecs.hardware,
+      );
+      if (allowed != null) player.setProperty('hwdec-codecs', allowed);
     }
 
     final Map<String, String> extras = {
@@ -1620,8 +1637,20 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           return;
         }
         _vodTrace?.error(event);
-        if (event.startsWith('Could not open codec')) {
-          SmartDialog.showToast('无法加载解码器，播放器可能切换至软解');
+        // mpv reports a failed candidate before trying the next decoder.
+        // The previous track can also emit this while a new stream opens.
+        // Only an exhausted decoder list is a playback failure.
+        if (event.startsWith('Could not open codec')) return;
+        if (_currentMedia != null &&
+            !onlyPlayAudio.value &&
+            VodLabels.videoDecoderFailed(
+              event,
+              dataSource is NetworkSource
+                  ? (dataSource as NetworkSource).codec
+                  : null,
+            )) {
+          mediaFailure.value = '视频解码器初始化失败';
+          _recovery.failed();
           return;
         }
         final reason = VodLabels.problem(event);

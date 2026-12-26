@@ -251,6 +251,50 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  testWidgets('uninstall is adjacent to model actions and preserves settings', (
+    t,
+  ) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var calls = 0;
+    messenger.setMockMethodCallHandler(ReplyLocalModel.channel, (call) async {
+      expect(call.method, 'remove');
+      calls++;
+      return true;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(ReplyLocalModel.channel, null),
+    );
+    filters.model.installed = true; // Even an unusable model can be removed.
+    final before = filters.options.encode();
+    await t.pumpWidget(app(ReplyFilterPage(filters: filters)));
+    await t.ensureVisible(find.text('本地 AI 模型'));
+    await t.tap(find.text('本地 AI 模型'));
+    await t.pumpAndSettle();
+    expect(find.text('测试模型'), findsOneWidget);
+    await t.tap(find.text('卸载模型'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('保留词库'), findsOneWidget);
+    await t.tap(find.text('取消'));
+    await t.pumpAndSettle();
+    expect(calls, 0);
+    expect(filters.model.installed, isTrue);
+    await t.tap(find.text('卸载模型'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('卸载'));
+    await t.pump();
+    // prepare() was completed during async setUp, outside the widget fake clock.
+    await t.runAsync(() => Future<void>.delayed(Duration.zero));
+    await t.pumpAndSettle();
+    expect(calls, 1);
+    expect(filters.options.encode(), before);
+    expect(filters.options.ai, {'42'});
+    expect(find.text('卸载模型'), findsNothing);
+    expect(find.text('下载模型'), findsOneWidget);
+    expect(find.text('导入 ZIP'), findsOneWidget);
+    expect(find.text('已卸载本地模型'), findsOneWidget);
+  });
+
   testWidgets('compact settings & editor allow oversized system fonts', (
     t,
   ) async {

@@ -7,17 +7,26 @@ class TvVideoCodecs {
   static const _channel = MethodChannel('pilipower/media');
   Future<Map<VideoDecodeFormatType, bool>>? _pending;
   Map<VideoDecodeFormatType, bool> _known = const {};
+  Map<VideoDecodeFormatType, bool> _hardware = const {};
+  Map<VideoDecodeFormatType, bool> get hardware => _hardware;
 
   Future<Map<VideoDecodeFormatType, bool>> _query() async {
     try {
       final answer = await _channel.invokeMapMethod<String, bool>(
         'codecSupport',
       );
-      if (answer == null || !answer.containsValue(true)) return const {};
-      return _known = {
+      if (answer == null) return const {};
+      final streams = {
         for (final codec in VideoDecodeFormatType.values)
           if (answer[codec.name] case final bool supported) codec: supported,
       };
+      if (!streams.containsValue(true)) return const {};
+      _hardware = Map.unmodifiable({
+        for (final codec in streams.keys)
+          if (answer['${codec.name}.hw'] case final bool hardware)
+            codec: hardware,
+      });
+      return _known = streams;
     } on PlatformException {
       return const {};
     } on MissingPluginException {
@@ -37,6 +46,58 @@ class TvVideoCodecs {
 }
 
 final tvVideoCodecs = TvVideoCodecs();
+
+/// mpv accepts an explicit CSV list. Keep it intact for unknown hardware,
+/// unrecognized configurations and user-forced decoders. Narrow only that
+/// list, never the stream preference or the global hardware decoding switch.
+String? androidHwdecCodecs(
+  String original,
+  String? policy,
+  Map<VideoDecodeFormatType, bool> hardware,
+) {
+  if (hardware.isEmpty ||
+      !const {
+        'auto-safe',
+        'auto',
+        'auto-copy',
+        'mediacodec,auto-safe',
+      }.contains(policy)) {
+    return null;
+  }
+  final names = original.split(',');
+  if (names.any((name) => name.trim().isEmpty || name.trim() == 'all')) {
+    return null;
+  }
+  final allowed = names.where((name) {
+    final codec = switch (name.trim()) {
+      'h264' => VideoDecodeFormatType.AVC,
+      'hevc' => VideoDecodeFormatType.HEVC,
+      'av1' => VideoDecodeFormatType.AV1,
+      _ => null,
+    };
+    return codec == null || hardware[codec] != false;
+  }).toList();
+  return allowed.length == names.length ? null : allowed.join(',');
+}
+
+/// Report observed engine state. Empty hwdec-current means there is no
+/// active decoder yet, while "no" is a positive software decoding result.
+String playbackDecoderLabel(String format, String active) {
+  final codec = switch (format) {
+    'av1' || 'av01' => 'AV1',
+    'h264' || 'avc1' => 'AVC',
+    'hevc' || 'h265' || 'hvc1' || 'hev1' => 'HEVC',
+    _ => format.toUpperCase(),
+  };
+  final decoder = switch (active) {
+    '' => '暂未就绪',
+    'no' => '软件解码',
+    'mediacodec' => '硬件解码（MediaCodec）',
+    'mediacodec-copy' => '硬件解码（MediaCodec 拷贝）',
+    _ => '硬件解码（$active）',
+  };
+  return codec.isEmpty ? decoder : '$codec · $decoder';
+}
 
 /// Only reuse a fallback for the same item, quality, decoder mode and
 /// original choice. Never store addresses or preferences on disk.
