@@ -195,6 +195,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     bool isLive, {
     required Duration position,
     required double speed,
+    Duration bufferedPosition = Duration.zero,
     String? debugLabel,
   }) {
     if (!enableBackgroundPlay || _item.isEmpty) {
@@ -206,6 +207,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     final newConfig = (status, isBuffering, isLive, speed);
     if (_lastConfig == newConfig &&
         _lastPos == position &&
+        playbackState.value.bufferedPosition == bufferedPosition &&
         position != Duration.zero) {
       return;
     }
@@ -230,6 +232,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
       playing,
       isLive,
       position: position,
+      bufferedPosition: bufferedPosition,
       speed: speed,
     );
   }
@@ -244,12 +247,14 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     bool isLive, {
     required Duration position,
     required double speed,
+    required Duration bufferedPosition,
   }) {
     final hasEpisodes = !isLive && _hasEpisodes;
     playbackState.add(
       playbackState.value.copyWith(
         processingState: state,
         updatePosition: position,
+        bufferedPosition: bufferedPosition,
         speed: speed,
         controls: [
           if (hasEpisodes) _skipToPrevious,

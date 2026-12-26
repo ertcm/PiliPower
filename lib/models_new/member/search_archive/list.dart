@@ -5,6 +5,8 @@ class SearchArchiveList {
   List<ListTag>? tags;
   List<VListItemModel>? vlist;
 
+  SearchArchiveList({this.vlist, this.tags});
+
   SearchArchiveList.fromJson(Map<String, dynamic> json) {
     vlist = (json['vlist'] as List<dynamic>?)
         ?.map((e) => VListItemModel.fromJson(e as Map<String, dynamic>))

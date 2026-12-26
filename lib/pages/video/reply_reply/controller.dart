@@ -82,6 +82,7 @@ class VideoReplyReplyController extends ReplyController
     // reply2Reply // isDialogue.not
     if (data is DetailListReply) {
       count.value = data.root.count.toInt();
+      discardDuplicates(data.root.replies, isRefresh);
       if (isRefresh && !hasRoot) {
         firstFloor.value ??= data.root;
       }
@@ -97,6 +98,7 @@ class VideoReplyReplyController extends ReplyController
       cursor: data.cursor,
       offset: data.paginationReply.nextOffset,
     );
+    filteredPage = !isEnd && (getDataList(data)?.isEmpty ?? true);
 
     return false;
   }
@@ -165,6 +167,7 @@ class VideoReplyReplyController extends ReplyController
           root: rpid,
           rpid: id ?? 0,
           mode: mode,
+          newest: sortType.value == .time,
           offset: nextOffset,
           removed: removedReply,
         );
@@ -229,9 +232,18 @@ class VideoReplyReplyController extends ReplyController
     assert(index != -1 || replyItem.root == replyItem.id);
 
     if (await _sendReply(replyItem) case final replyInfo?) {
-      loadingState
-        ..value.dataOrNull?.insert(index + 1, replyInfo)
-        ..refresh();
+      final items = loadingState.value.dataOrNull;
+      if (items == null) return;
+      switch (sortType.value) {
+        case .oldest:
+          if (isEnd) items.add(replyInfo);
+        case .time:
+          items.insert(0, replyInfo);
+        case .hot:
+        case .select:
+          items.insert((index + 1).clamp(0, items.length), replyInfo);
+      }
+      loadingState.refresh();
     }
   }
 
@@ -268,7 +280,7 @@ class VideoReplyReplyController extends ReplyController
     if (!isClosed) {
       if (isEnd && foldCard == null) {
         buildTree();
-      } else {
+      } else if (!filteredPage) {
         _createReplyTimer();
       }
     }
@@ -298,9 +310,14 @@ class VideoReplyReplyController extends ReplyController
   }
 
   @override
-  void queryBySort() {
-    if (showReplyTree) return;
-    super.queryBySort();
+  void queryBySort(ReplySortType value) {
+    if (isLoading || sortType.value == value || dialog != null) return;
+    _cancelReplyTimer();
+    id = null;
+    showReplyTree = false;
+    replyTree.value = null;
+    progress.value = 0;
+    super.queryBySort(value);
   }
 
   @override
@@ -308,6 +325,8 @@ class VideoReplyReplyController extends ReplyController
     if (showReplyTree) return Future.syncValue(null);
     if (_inflightReply != null) await _inflightReply;
     _cancelReplyTimer();
+    removedReply.clear();
+    replyTree.value = null;
     return super.onRefresh();
   }
 

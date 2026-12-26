@@ -1,7 +1,10 @@
 import 'dart:convert' show utf8;
 
 import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/play_url_deadline.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/track_routes.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:path/path.dart' as path;
 
 typedef ProgressivePart = ({String url, int durationMs});
@@ -26,10 +29,15 @@ sealed class DataSource {
     required this.audioSource,
   });
 
-  String mpvInput({required bool audioOnly, int attempt = 0}) {
-    var video = videoSource;
-    var audio = audioSource;
-    if (this case final NetworkSource network when attempt > 0) {
+  String mpvInput({
+    required bool audioOnly,
+    int attempt = 0,
+    StreamPair? route,
+  }) {
+    var video = route?.video ?? videoSource;
+    var audio = route?.audio ?? audioSource;
+    if (this case final NetworkSource network
+        when route == null && attempt > 0) {
       video =
           network.videoBackups.elementAtOrNull(attempt - 1) ??
           network.videoBackups.lastOrNull ??
@@ -48,13 +56,47 @@ sealed class DataSource {
   }
 }
 
+// Prepare the next stream without mutating the visible episode (#3745).
+typedef RenewedSource = ({
+  NetworkSource source,
+  bool Function() current,
+  bool Function() commit,
+});
+
+typedef SourceLoader = Future<RenewedSource?> Function(
+  CancelToken token,
+  bool Function() current,
+);
+
 class NetworkSource extends DataSource {
+  final SourceLoader? refresh;
+  final String? codec;
+  final int? quality;
+  final int? audioId;
+  TrackRoutes routes() => TrackRoutes(
+    initial: (
+      video: videoSource,
+      audio: audioSource?.isEmpty == true ? null : audioSource,
+    ),
+    videoBackups: videoBackups,
+    audioBackups: audioBackups,
+  );
+  late final DateTime? deadline = PlayUrlDeadline.earliest([
+    videoSource,
+    audioSource,
+  ]);
+  bool expiredAt(DateTime now) => deadline?.isAfter(now) == false;
+
   final List<String> videoBackups;
   final List<String> audioBackups;
 
   NetworkSource({
     required super.videoSource,
     required super.audioSource,
+    this.refresh,
+    this.codec,
+    this.quality,
+    this.audioId,
     Iterable<String> videoCandidates = const [],
     Iterable<String> audioCandidates = const [],
   }) : videoBackups = _alternates(videoSource, videoCandidates),

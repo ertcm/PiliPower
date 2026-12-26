@@ -106,7 +106,16 @@ abstract class ReplyController<R> extends CommonListController<R, ReplyInfo> {
   late final RxInt count;
 
   late final Rx<ReplySortType> sortType;
-  late Mode mode;
+  Mode get mode => sortType.value == .time || sortType.value == .oldest
+      ? Mode.MAIN_LIST_TIME
+      : Mode.MAIN_LIST_HOT;
+  final _seenReplies = <Int64>{};
+  void discardDuplicates(List<ReplyInfo> items, bool isRefresh) {
+    if (isRefresh) _seenReplies.clear();
+    items.removeWhere(
+      (item) => item.id != Int64.ZERO && !_seenReplies.add(item.id),
+    );
+  }
 
   final savedReplies = <Object, List<RichTextItem>?>{};
 
@@ -130,9 +139,8 @@ abstract class ReplyController<R> extends CommonListController<R, ReplyInfo> {
   @override
   void onInit() {
     super.onInit();
-    final cacheSortType = prefSortType;
-    sortType = cacheSortType.obs;
-    mode = cacheSortType == .time ? Mode.MAIN_LIST_TIME : Mode.MAIN_LIST_HOT;
+    final order = prefSortType;
+    sortType = (order == .select ? ReplySortType.hot : order).obs;
   }
 
   @override
@@ -179,9 +187,13 @@ abstract class ReplyController<R> extends CommonListController<R, ReplyInfo> {
     );
 
     _removeIntro(data);
+    discardDuplicates(data.replies, isRefresh);
+    filteredPage = data.replies.isEmpty && !isEnd;
 
     return false;
   }
+
+  bool filteredPage = false;
 
   void handlePagination({required CursorReply cursor, required String offset}) {
     if (cursor.isEnd || offset.isEmpty || nextOffset == offset) isEnd = true;
@@ -195,26 +207,21 @@ abstract class ReplyController<R> extends CommonListController<R, ReplyInfo> {
 
   @override
   Future<void> onRefresh() {
+    filteredPage = false;
     nextOffset = null;
     subjectControl = null;
     return super.onRefresh();
   }
 
-  // 排序搜索评论
-  void queryBySort() {
-    if (isLoading) return;
-    switch (sortType.value) {
-      case ReplySortType.time:
-        sortType.value = ReplySortType.hot;
-        mode = Mode.MAIN_LIST_HOT;
-        break;
-      case ReplySortType.hot:
-        sortType.value = ReplySortType.time;
-        mode = Mode.MAIN_LIST_TIME;
-        break;
-      case ReplySortType.select:
-        return;
+  void queryBySort(ReplySortType value) {
+    if (isLoading ||
+        sortType.value == .select ||
+        value == sortType.value ||
+        !ReplySortType.enabled.contains(value)) {
+      return;
     }
+    rootRpId = null;
+    sortType.value = value;
     feedBack();
     onReload();
   }
@@ -297,7 +304,15 @@ abstract class ReplyController<R> extends CommonListController<R, ReplyInfo> {
                   loadingState.value = Success([replyInfo]);
                 } else {
                   if (oid != null) {
-                    response.insert(hasUpTop ? 1 : 0, replyInfo);
+                    if (sortType.value == .oldest) {
+                      // A new reply belongs at the end, not between two pages.
+                      if (isEnd) response.add(replyInfo);
+                    } else {
+                      response.insert(hasUpTop ? 1 : 0, replyInfo);
+                    }
+                    if (isEnd || sortType.value != .oldest) {
+                      _seenReplies.add(replyInfo.id);
+                    }
                   } else {
                     replyItem!
                       ..count += 1
@@ -355,7 +370,11 @@ abstract class ReplyController<R> extends CommonListController<R, ReplyInfo> {
     );
     if (res.isSuccess) {
       item.replyControl.isUpTop = !isUpTop;
-      if (!isUpTop && index != 0) {
+      if (!isUpTop && sortType.value == .oldest) {
+        for (final reply in loadingState.value.data ?? const <ReplyInfo>[]) {
+          if (reply.id != item.id) reply.replyControl.isUpTop = false;
+        }
+      } else if (!isUpTop && index != 0) {
         final list = loadingState.value.data!;
         list
           ..first.replyControl.isUpTop = false

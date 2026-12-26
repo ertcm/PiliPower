@@ -18,6 +18,20 @@ class SpaceArchiveData {
     this.next,
   });
 
+  /// The cursor API always serializes a batch newest-first. An unanchored
+  /// request reports next/previous relative to the initial direction. Once an
+  /// aid is present the flags are relative to the default (newest) order.
+  void alignOldestFirst({required bool anchored}) {
+    if (item case final items?) {
+      item = items.reversed.toList();
+    }
+    if (anchored) {
+      final previous = hasPrev;
+      hasPrev = hasNext;
+      hasNext = previous;
+    }
+  }
+
   factory SpaceArchiveData.fromJson(Map<String, dynamic> json) =>
       SpaceArchiveData(
         episodicButton: json['episodic_button'] == null

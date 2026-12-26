@@ -30,6 +30,17 @@ class DynamicsController
   late bool showLiveUp = Pref.expandDynLivePanel;
   late final _showAllUp = Pref.dynamicsShowAllFollowedUp;
 
+  /// 官方动态 UP 列表中标记为有更新的 UP mid
+  final Set<int> _updatedMids = <int>{};
+  final Set<int> _openedMids = <int>{};
+  int _feedEpoch = 0;
+
+  /// 刷新时根据设置决定是否补齐全部关注 UP 的更新状态
+  bool _unreadForAllFollowedUp = false;
+
+  /// 刷新时递增，用于取消仍在进行的官方列表续页请求
+  int _unreadSyncEpoch = 0;
+
   final upPanelPosition = Pref.upPanelPosition;
 
   @override
@@ -61,6 +72,10 @@ class DynamicsController
   }
 
   void onSelectUp(int mid) {
+    if (mid > 0) {
+      _openedMids.add(mid);
+      _updatedMids.remove(mid);
+    }
     if (currentMid == mid) {
       _jumpToTab(mid);
       if (mid == -1) {
@@ -84,6 +99,11 @@ class DynamicsController
   }
 
   Future<void> singleRefresh() {
+    _feedEpoch++;
+    isLoading = false;
+    _unreadSyncEpoch++;
+    _openedMids.clear();
+    _updatedMids.clear();
     if (_showAllUp) {
       _page = 1;
       _cacheUpList = null;
@@ -143,12 +163,20 @@ class DynamicsController
 
   @override
   void onClose() {
+    _feedEpoch++;
+    _unreadSyncEpoch++;
     tabController.dispose();
     super.onClose();
   }
 
   @override
-  void onChangeAccount(bool isLogin) => onReload();
+  void onChangeAccount(bool isLogin) {
+    tempBannedList.clear();
+    currentMid = hostMid = -1;
+    _unreadForAllFollowedUp = false;
+    _jumpToTab(-1);
+    onReload();
+  }
 
   @override
   Future<LoadingState<FollowUpModel>> customGetData() {
@@ -168,9 +196,26 @@ class DynamicsController
   }
 
   @override
-  Future<void> queryData([bool isRefresh = true]) {
-    if (!isRefresh && _isEnd) return Future.value();
-    return super.queryData(isRefresh);
+  Future<void> queryData([bool isRefresh = true]) async {
+    if (isClosed || isLoading || (!isRefresh && _isEnd)) return;
+    final epoch = _feedEpoch;
+    final account = Accounts.main;
+    isLoading = true;
+    try {
+      final result = await customGetData();
+      if (isClosed ||
+          epoch != _feedEpoch ||
+          !identical(account, Accounts.main)) {
+        return;
+      }
+      if (result is Success<FollowUpModel>) {
+        customHandleResponse(isRefresh, result);
+      } else if (isRefresh && result is Error && !handleError(result.errMsg)) {
+        loadingState.value = result;
+      }
+    } finally {
+      if (epoch == _feedEpoch) isLoading = false;
+    }
   }
 
   @override
@@ -178,7 +223,7 @@ class DynamicsController
     final res = response.response;
 
     if (_showAllUp) {
-      if (res.upList?.isNotEmpty != true) {
+      if (!isRefresh && res.upList?.isNotEmpty != true) {
         _isEnd = true;
       }
     } else {
@@ -192,6 +237,17 @@ class DynamicsController
       if (_showAllUp) {
         _offset = '';
         _cacheUpList = res.upList?.toSet();
+        _unreadForAllFollowedUp = Pref.dynamicsShowAllFollowedUpUnread;
+        _updatedMids.clear();
+        if (_unreadForAllFollowedUp) {
+          for (final up in res.upList ?? const <UpItem>[]) {
+            if (up.hasUpdate ?? false) {
+              _updatedMids.add(up.mid);
+            }
+          }
+          // portal 首屏只包含官方展示的部分 UP，后台继续翻页补齐
+          unawaited(_syncAllFollowedUpUnread(res));
+        }
       }
       loadingState.value = response;
     } else {
@@ -203,6 +259,9 @@ class DynamicsController
         if (_showAllUp && _cacheUpList != null) {
           upList.removeWhere(_cacheUpList!.contains);
         }
+        if (_unreadForAllFollowedUp && _updatedMids.isNotEmpty) {
+          FollowUpModel.markUpdatedUps(upList, _updatedMids);
+        }
         loadingState
           ..value.data.addAllUpList(upList)
           ..refresh();
@@ -210,5 +269,58 @@ class DynamicsController
     }
 
     return true;
+  }
+
+  /// 补齐官方动态 UP 列表其余页面的更新状态。
+  ///
+  /// 动态 UP 列表首屏（portal）只展示部分 UP，后续 UP（包括部分已更新 UP）
+  /// 需要继续翻页才能拿到 `has_update`。请求失败时保留已经拿到的状态。
+  Future<void> _syncAllFollowedUpUnread(FollowUpModel first) async {
+    final epoch = ++_unreadSyncEpoch;
+    var offset = first.offset;
+    var hasMore = first.hasMore;
+    final account = Accounts.main;
+    final seen = <String>{};
+    while (hasMore == true &&
+        offset != null &&
+        offset.isNotEmpty &&
+        seen.length < 10 &&
+        seen.add(offset) &&
+        epoch == _unreadSyncEpoch) {
+      final LoadingState<FollowUpModel> res;
+      try {
+        res = await DynamicsHttp.dynUpList(offset);
+      } catch (_) {
+        break;
+      }
+      if (isClosed ||
+          epoch != _unreadSyncEpoch ||
+          !identical(Accounts.main, account)) {
+        return;
+      }
+      if (res case Success(:final response)) {
+        if (response.upList case final upList?) {
+          for (final up in upList) {
+            if ((up.hasUpdate ?? false) && !_openedMids.contains(up.mid)) {
+              _updatedMids.add(up.mid);
+            }
+          }
+        }
+        offset = response.offset;
+        hasMore = response.hasMore;
+      } else {
+        break;
+      }
+    }
+
+    if (isClosed ||
+        epoch != _unreadSyncEpoch ||
+        !identical(account, Accounts.main)) {
+      return;
+    }
+    final upList = loadingState.value.dataOrNull?.upList;
+    if (upList != null && FollowUpModel.markUpdatedUps(upList, _updatedMids)) {
+      loadingState.refresh();
+    }
   }
 }

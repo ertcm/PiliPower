@@ -1892,7 +1892,15 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
             return Center(
               child: FilledButton.tonalIcon(
                 icon: const Icon(Icons.refresh),
-                label: Text(isLive ? '直播中断，点击重试' : '播放失败，点击重试'),
+                label: Text(
+                  isLive
+                      ? '直播中断，点击重试'
+                      : plPlayerController.mediaFailure.value.isEmpty
+                      ? '播放失败，点击重试'
+                      : '${plPlayerController.mediaFailure.value}，点击重试',
+                  maxLines: 2,
+                  textAlign: TextAlign.center,
+                ),
                 onPressed: () {
                   final detail = widget.videoDetailController;
                   if (widget.onRetry case final retry?) {
@@ -1934,9 +1942,13 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
                         Obx(() {
                           final buffered = plPlayerController.buffered.value;
                           if (buffered == 0) {
-                            return const Text(
-                              '加载中...',
-                              style: TextStyle(
+                            final failure =
+                                plPlayerController.mediaFailure.value;
+                            return Text(
+                              !isLive && failure.isNotEmpty
+                                  ? '$failure，正在重试…'
+                                  : '加载中...',
+                              style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 12,
                               ),

@@ -33,7 +33,7 @@ const _kReplyAvatarC = BoxConstraints.tightFor(
   height: kReplyAvatarSize,
 );
 const _kReplyAvatarSpacing = 12.0;
-const _kReplyUnameDx = kReplyAvatarSize + _kReplyAvatarSpacing;
+const kReplyUnameDx = kReplyAvatarSize + _kReplyAvatarSpacing;
 const kReplyGarbHeight = 38.0;
 const _kReplyGarbWidth = 80.0;
 const _kDynGarbC = BoxConstraints(maxHeight: kReplyGarbHeight);
@@ -137,18 +137,17 @@ class _RenderReplyHeaderLayout extends RenderBox
     }
 
     final uname = this.uname;
-    final unameC = BoxConstraints(maxWidth: remainWidth - _kReplyUnameDx);
+    final unameC = BoxConstraints(maxWidth: remainWidth - kReplyUnameDx);
     final unameSize = (uname..layout(unameC, parentUsesSize: true)).size;
     final ctime = this.ctime;
     final ctimeSize = (ctime..layout(unameC, parentUsesSize: true)).size;
 
     final unameTotalHeight = unameSize.height + ctimeSize.height;
     final unameDy = (kReplyAvatarSize - unameTotalHeight) / 2;
-    setOffset(uname, Offset(_kReplyUnameDx, unameDy));
+    setOffset(uname, Offset(kReplyUnameDx, unameDy));
 
-    setOffset(ctime, Offset(_kReplyUnameDx, unameDy + unameSize.height));
-    _userInfoWidth =
-        _kReplyUnameDx + math.max(unameSize.width, ctimeSize.width);
+    setOffset(ctime, Offset(kReplyUnameDx, unameDy + unameSize.height));
+    _userInfoWidth = kReplyUnameDx + math.max(unameSize.width, ctimeSize.width);
 
     size = constraints.constrainDimensions(maxWidth, kReplyAvatarSize);
   }

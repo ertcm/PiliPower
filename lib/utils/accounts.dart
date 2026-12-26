@@ -1,6 +1,7 @@
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/pages/mine/controller.dart';
+import 'package:PiliPlus/services/alerts/bridge.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/login_utils.dart';
 import 'package:PiliPlus/utils/request_utils.dart';
@@ -69,6 +70,7 @@ abstract final class Accounts {
       saved.retire();
     }
     await account.clear();
+    await AlertBridge.identityChanged();
   }
 
   static Future<void> clear() async {
@@ -89,6 +91,7 @@ abstract final class Accounts {
       }
     }
     await Future.wait(accounts.map((i) => i.delete()));
+    await AlertBridge.identityChanged();
     if (isLoginMain && !Accounts.main.isLogin) {
       await LoginUtils.onLogoutMain();
     }
@@ -103,6 +106,10 @@ abstract final class Accounts {
       if (!identical(oldAccount, account)) ?oldAccount.onChange(),
     ]);
     if (!identical(accountMode[key.index], account)) return;
+    if (!identical(oldAccount, account) &&
+        (key == AccountType.main || key == AccountType.recommend)) {
+      await AlertBridge.identityChanged();
+    }
     if (!account.activated) await Request.buvidActive(account);
     if (!identical(accountMode[key.index], account)) return;
     switch (key) {
@@ -181,6 +188,7 @@ abstract final class Accounts {
     if (incoming.isEmpty) return;
     final hadMain = main.isLogin;
     await mergeSaved(incoming);
+    await AlertBridge.identityChanged();
     await refresh();
     MineController.anonymity.value = !heartbeat.isLogin;
     if (main.isLogin) {

@@ -84,6 +84,7 @@ class VideoReplyController extends ReplyController<MainListReply>
     rpid: rootRpId,
     type: replyType,
     mode: mode,
+    oldest: sortType.value == .oldest,
     offset: nextOffset,
   );
 }

@@ -204,6 +204,47 @@ void main() {
     },
   );
 
+  test(
+    'merge boundaries are time based even when rows arrive out of order',
+    () {
+      final segment = DanmakuSegment(
+        [_item(14999), _item(15000), _item(15555), _item(72000), _item(14801)],
+        filters: RuleFilter([], [], {}),
+        merge: true,
+      );
+      expect(segment.rows, hasLength(5));
+      expect(segment.buckets[149]!.single.count, 2);
+      expect(segment.buckets[150]!.single.count, 2);
+      expect(segment.buckets[720]!.single.count, 1);
+    },
+  );
+
+  test(
+    'count users independently per window without treating missing IDs as one',
+    () {
+      final segment = DanmakuSegment(
+        [
+          _item(0, 'a', 'a'),
+          _item(500, 'a', 'a'),
+          _item(1000, 'a', 'b'),
+          _item(2500, 'a', ''),
+          _item(3500, 'a', ''),
+          _item(4000, 'a', 'self'),
+          _item(4500, 'a', 'banned'),
+          _item(15000, 'a', 'a'),
+        ],
+        filters: RuleFilter([], [], {'banned'}),
+        merge: true,
+        countUsers: true,
+        self: 'self',
+      );
+      expect(segment.buckets[0]!.single.count, 4);
+      expect(segment.buckets[40]!.single.isSelf, isTrue);
+      expect(segment.buckets[150]!.single.count, 1);
+      expect(segment.rows, hasLength(7));
+    },
+  );
+
   test('a blocked duplicate neither hides nor inflates an allowed one', () {
     final segment = DanmakuSegment(
       [

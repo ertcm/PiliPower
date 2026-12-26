@@ -11,6 +11,7 @@ abstract class HorizontalVideoModel extends BaseVideoItemModel {
   Dimension? dimension;
 
   String? badge;
+  String? publishTimeText;
 
   num? progress;
 

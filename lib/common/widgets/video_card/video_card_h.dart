@@ -129,7 +129,10 @@ class VideoCardH extends StatelessWidget {
   }
 
   Widget content(ThemeData theme) {
-    String pubdate = DateFormatUtils.dateFormat(videoItem.pubdate!);
+    String pubdate = switch (videoItem.pubdate) {
+      final timestamp? => DateFormatUtils.dateFormat(timestamp),
+      _ => videoItem.publishTimeText ?? '',
+    };
     if (pubdate != '') pubdate += '  ';
     return Expanded(
       child: Column(
@@ -207,6 +210,9 @@ class VideoCardH extends StatelessWidget {
 
 Future<void> pushVideoH(HorizontalVideoModel videoItem) async {
   if (videoItem.isPugv ?? false) {
+    if (videoItem.redirectUrl case final url?) {
+      if (PageUtils.viewPgcFromUri(url, isPgc: false)) return;
+    }
     PageUtils.viewPugv(seasonId: videoItem.seasonId);
     return;
   }

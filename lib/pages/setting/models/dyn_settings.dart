@@ -1,9 +1,12 @@
+import 'dart:io' show Platform;
+
 import 'package:PiliPlus/common/widgets/icon/custom_icons.dart';
 import 'package:PiliPlus/models/common/dynamic/dynamics_type.dart';
 import 'package:PiliPlus/models/dynamics/result.dart'
     show DynamicsDataModel, ItemModulesModel;
 import 'package:PiliPlus/pages/main/controller.dart';
 import 'package:PiliPlus/pages/setting/models/model.dart';
+import 'package:PiliPlus/pages/setting/pages/alerts.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -13,6 +16,13 @@ import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart' hide RefreshIndicator;
 
 List<SettingsModel> get dynSettings => [
+  if (Platform.isAndroid)
+    NormalModel(
+      title: '视频与动态通知',
+      subtitle: '关注 UP 更新、推荐视频、系统通知中心',
+      leading: const Icon(Icons.notifications_active_outlined),
+      onTap: (context, _) => AlertSettingsPage.open(context),
+    ),
   SplitModel(
     normalModel: const NormalModel.split(
       title: '检查未读动态',

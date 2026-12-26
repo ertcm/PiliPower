@@ -5,9 +5,11 @@ import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
 import 'package:PiliPlus/common/widgets/scroll_physics.dart'
     show ReloadScrollPhysics;
 import 'package:PiliPlus/common/widgets/sliver/sliver_floating_header.dart';
+import 'package:PiliPlus/common/widgets/sort_menu.dart';
 import 'package:PiliPlus/common/widgets/view_safe_area.dart';
 import 'package:PiliPlus/common/widgets/view_sliver_safe_area.dart';
 import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/models/common/member/archive_order_type_app.dart';
 import 'package:PiliPlus/models/common/member/contribute_type.dart';
 import 'package:PiliPlus/models_new/space/space_archive/item.dart';
 import 'package:PiliPlus/pages/common/fab_mixin.dart';
@@ -161,6 +163,7 @@ class _MemberVideoState extends State<MemberVideo>
                     minBottom: kFloatingActionButtonMargin,
                     child: FloatingActionButton.extended(
                       onPressed: () {
+                        if (_controller.isLoading) return;
                         final fromViewAid = _controller.fromViewAid;
                         final locatedIndex =
                             _controller.loadingState.value.dataOrNull
@@ -285,7 +288,9 @@ class _MemberVideoState extends State<MemberVideo>
             color: theme.colorScheme.secondary,
           ),
           label: Text(
-            episodicButton?.text ?? '播放全部',
+            _controller.order == .oldest
+                ? '播放全部'
+                : episodicButton?.text ?? '播放全部',
             style: TextStyle(
               fontSize: 13,
               color: theme.colorScheme.secondary,
@@ -298,16 +303,24 @@ class _MemberVideoState extends State<MemberVideo>
   }
 
   Widget _buildSortBtn(ThemeData theme) {
+    if (_controller.isVideo) {
+      return SortMenu<ArchiveOrderTypeApp>(
+        tooltip: '投稿排序',
+        value: _controller.order,
+        items: ArchiveOrderTypeApp.values,
+        onSelected: _controller.queryBySort,
+      );
+    }
     return TextButton.icon(
       style: Style.buttonStyle,
-      onPressed: _controller.queryBySort,
+      onPressed: _controller.toggleDirection,
       icon: Icon(
         Icons.sort,
         size: 16,
         color: theme.colorScheme.secondary,
       ),
       label: Text(
-        _controller.isVideo ? _controller.order.label : _controller.sort.label,
+        _controller.sort.label,
         style: TextStyle(
           fontSize: 13,
           color: theme.colorScheme.secondary,

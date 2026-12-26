@@ -59,12 +59,10 @@ class HorizontalMemberPageController
   bool customHandleResponse(bool isRefresh, Success response) {
     SpaceArchiveData data = response.response;
     count = data.count;
-    if (isRefresh) {
-      if (isLoadPrevious) {
-        hasPrev = data.hasPrev ?? false;
-      } else {
-        hasNext = data.hasNext ?? false;
-      }
+    if (isRefresh || isLoadPrevious) hasPrev = data.hasPrev ?? false;
+    if (!isLoadPrevious) {
+      hasNext = data.hasNext == true && (data.item?.isNotEmpty ?? false);
+      isEnd = !hasNext;
     }
     if (isLoadPrevious) {
       if (loadingState.value case Success(:final response)) {
@@ -72,6 +70,14 @@ class HorizontalMemberPageController
       }
     } else if (!isRefresh) {
       if (loadingState.value case Success(:final response)) {
+        if (order == .oldest) {
+          final seen = response?.map((e) => e.param).toSet() ?? {};
+          data.item?.removeWhere((e) => e.param != null && !seen.add(e.param));
+          if (data.item?.isEmpty ?? true) {
+            hasNext = false;
+            isEnd = true;
+          }
+        }
         (data.item ??= <SpaceArchiveItem>[]).insertAll(0, response!);
       }
     }
@@ -79,7 +85,6 @@ class HorizontalMemberPageController
     lastAid = data.item?.lastOrNull?.param;
     loadingState.value = Success(data.item);
     isLoadPrevious = false;
-    page++;
     return true;
   }
 
@@ -108,7 +113,7 @@ class HorizontalMemberPageController
         next: null,
         seasonId: null,
         seriesId: null,
-        includeCursor: page == 1 ? true : null,
+        includeCursor: page == 1 && currAid != null ? true : null,
       );
 
   @override
@@ -123,16 +128,19 @@ class HorizontalMemberPageController
     firstAid = null;
     lastAid = null;
     hasNext = true;
-    hasPrev = true;
+    hasPrev = false;
+    isLoadPrevious = false;
     isEnd = false;
     page = 1;
     scrollController.jumpToTop();
-    return super.onReload();
+    loadingState.value = LoadingState.loading();
+    return super.onRefresh();
   }
 
-  void queryBySort() {
-    if (isLoading) return;
-    order = order == .pubdate ? .click : .pubdate;
+  void queryBySort(ArchiveOrderTypeApp value) {
+    if (isLoading || value == order) return;
+    currAid = null;
+    order = value;
     onReload();
   }
 }

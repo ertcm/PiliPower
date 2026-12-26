@@ -47,6 +47,11 @@ internal class TvDanmaku(activity: Activity, engine: FlutterEngine) {
                 result.success(null)
                 return@setMethodCallHandler
             }
+            if (call.method == "vod") {
+                if (BuildConfig.TV_DM_TRACE) TvDmTrace.vod(args)
+                result.success(null)
+                return@setMethodCallHandler
+            }
             if (call.method == "playback") {
                 if (BuildConfig.TV_DM_TRACE) {
                     val state = (args["state"] as? Number)?.toInt() ?: 0

@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:PiliPlus/common/widgets/flutter/list_tile.dart';
 import 'package:PiliPlus/common/widgets/icon/custom_icons.dart';
 import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
@@ -8,6 +10,7 @@ import 'package:PiliPlus/models/common/setting_type.dart';
 import 'package:PiliPlus/pages/about/view.dart';
 import 'package:PiliPlus/pages/login/controller.dart';
 import 'package:PiliPlus/pages/setting/common_setting.dart';
+import 'package:PiliPlus/pages/setting/pages/alerts.dart';
 import 'package:PiliPlus/pages/setting/setting_layout.dart';
 import 'package:PiliPlus/pages/setting/widgets/multi_select_dialog.dart';
 import 'package:PiliPlus/pages/webdav/view.dart';
@@ -77,7 +80,7 @@ class _SettingPageState extends State<SettingPage> {
     ),
     _SettingsModel(
       type: .dynSetting,
-      subtitle: '过滤、屏蔽、默认展示等',
+      subtitle: '更新提醒、过滤、屏蔽、默认展示等',
       icon: Icon(CustomIcons.motion_photos_on_outlined),
     ),
     _SettingsModel(
@@ -110,7 +113,17 @@ class _SettingPageState extends State<SettingPage> {
   @override
   Widget build(BuildContext context) {
     return SimpleScaffold(
-      appBar: AppBar(title: _isPortrait ? const Text('设置') : Text(_type.title)),
+      appBar: AppBar(
+        title: _isPortrait ? const Text('设置') : Text(_type.title),
+        actions: [
+          if (Platform.isAndroid)
+            IconButton(
+              tooltip: '视频与动态通知',
+              icon: const Icon(Icons.notifications_outlined),
+              onPressed: () => AlertSettingsPage.open(context),
+            ),
+        ],
+      ),
       body: ViewSafeArea.horizontal(
         child: SettingLayout(
           left: _buildList(),

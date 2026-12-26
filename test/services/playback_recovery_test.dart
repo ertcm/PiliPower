@@ -21,6 +21,73 @@ void main() {
   });
   tearDown(() => watchdog.stop());
 
+  testWidgets('an in-flight address renewal does not spend the retry budget', (
+    tester,
+  ) async {
+    var busy = true;
+    watchdog =
+        PlaybackWatchdog(
+            busy: () => busy,
+            onRetry: calls.add,
+            onExhausted: () => exhausted++,
+          )
+          ..start(position: 400, live: false)
+          ..failed();
+    await tester.pump(deadline * 3);
+    expect(calls, isEmpty);
+    expect(exhausted, 0);
+    busy = false;
+    await tester.pump(deadline);
+    expect(calls, [1]);
+    watchdog.stop();
+  });
+
+  testWidgets(
+    'terminal VOD opens retry sooner, still cancel on progress and pause',
+    (tester) async {
+      const delay = Duration(milliseconds: 550);
+      watchdog
+        ..start(position: 0, live: false)
+        ..failed(opening: true);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(calls, isEmpty);
+      watchdog.failed(opening: true);
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(calls, [1]);
+      watchdog
+        ..failed(opening: true)
+        ..position(333);
+      await tester.pump(delay);
+      expect(calls, [1]);
+      watchdog
+        ..failed(opening: true)
+        ..stop();
+      await tester.pump(errorDelay);
+      expect(calls, [1]);
+    },
+  );
+  testWidgets(
+    'quicker startup errors keep the retry cap and leave live playback alone',
+    (tester) async {
+      const delay = Duration(milliseconds: 550);
+      watchdog.start(position: 0, live: false);
+      for (var i = 0; i < 3; i++) {
+        watchdog.failed(opening: true);
+        await tester.pump(delay);
+      }
+      expect(calls, [1, 2]);
+      expect(exhausted, 1);
+      calls.clear();
+      watchdog
+        ..start(position: 0, live: true)
+        ..failed(opening: true);
+      await tester.pump(delay);
+      expect(calls, isEmpty);
+      await tester.pump(errorDelay - delay);
+      expect(calls, [1]);
+      watchdog.stop();
+    },
+  );
   testWidgets('a frozen clock retries twice and then exposes manual retry', (
     tester,
   ) async {

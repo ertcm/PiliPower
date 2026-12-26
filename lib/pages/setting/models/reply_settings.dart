@@ -2,8 +2,10 @@ import 'dart:io' show Platform;
 
 import 'package:PiliPlus/common/widgets/icon/custom_icons.dart';
 import 'package:PiliPlus/grpc/reply.dart';
+import 'package:PiliPlus/models/common/reply/keyword_rules.dart';
 import 'package:PiliPlus/models/common/reply/reply_sort_type.dart';
 import 'package:PiliPlus/pages/setting/models/model.dart';
+import 'package:PiliPlus/pages/setting/pages/reply_keywords.dart';
 import 'package:PiliPlus/pages/setting/widgets/slider_dialog.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/reply_item_grpc.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -88,8 +90,22 @@ List<SettingsModel> get replySettings => [
     setKey: SettingBoxKey.filterIntro,
     defaultVal: false,
   ),
+  NormalModel(
+    title: '评论关键词屏蔽',
+    leading: const Icon(Icons.filter_alt_outlined),
+    getSubtitle: () {
+      final rules = ReplyKeywords.changes.value;
+      if (!rules.enabled) return '未启用';
+      if (rules.count == 0) return '按正文、昵称或 UID 屏蔽';
+      return '${rules.count} 个关键词 · ${rules.dim ? '灰化显示' : '完全隐藏'}';
+    },
+    onTap: (context, update) async {
+      await ReplyKeywordsPage.open(context);
+      if (context.mounted) update();
+    },
+  ),
   getBanWordModel(
-    title: '评论关键词过滤',
+    title: '评论正则过滤（高级）',
     key: SettingBoxKey.banWordForReply,
     onChanged: (value) {
       ReplyGrpc.replyRegExp = value;
@@ -121,7 +137,7 @@ List<SettingsModel> get replySettings => [
     title: '评论展示',
     leading: const Icon(Icons.whatshot_outlined),
     value: () => Pref.replySortType,
-    items: ReplySortType.values.take(2),
+    items: ReplySortType.enabled,
     onSelected: (value, setState) => GStorage.setting
         .put(SettingBoxKey.replySortType, value.index)
         .whenComplete(setState),
@@ -130,7 +146,7 @@ List<SettingsModel> get replySettings => [
     title: '楼中楼评论展示',
     leading: const Icon(Icons.subdirectory_arrow_right_outlined),
     value: () => Pref.reply2SortType,
-    items: ReplySortType.values.take(2),
+    items: ReplySortType.enabled,
     onSelected: (value, setState) => GStorage.setting
         .put(SettingBoxKey.reply2SortType, value.index)
         .whenComplete(setState),

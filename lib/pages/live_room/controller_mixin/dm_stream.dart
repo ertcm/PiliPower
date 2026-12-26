@@ -26,27 +26,57 @@ mixin _LiveDMStreamMixin
     return const SizedBox.shrink();
   });
 
+  int _streamEpoch = 0;
+  bool _fetchingToken = false;
+
   void startLiveMsgStream() {
+    if (isClosed || _msgStream?.active == true || _fetchingToken) return;
+    if (_msgStream != null) {
+      // A closed remote socket cannot be reused on the next resume.
+      _msgStream = null;
+      dmInfo = null;
+    }
     if (messages.isEmpty) {
       prefetchDM();
       if (showSuperChat) getSuperChatMsg();
-    }
-    if (_msgStream != null) {
-      return;
     }
     if (dmInfo != null) {
       initDm(dmInfo!);
       return;
     }
-    LiveHttp.liveRoomGetDanmakuToken(roomId: roomId).then((res) {
-      if (res case Success(:final response)) {
-        initDm(dmInfo = response);
+    _loadStreamToken();
+  }
+
+  Future<void> _loadStreamToken() async {
+    final epoch = ++_streamEpoch;
+    final room = roomId;
+    final account = Accounts.heartbeat;
+    _fetchingToken = true;
+    try {
+      final res = await LiveHttp.liveRoomGetDanmakuToken(roomId: room);
+      if (isClosed ||
+          epoch != _streamEpoch ||
+          room != roomId ||
+          _msgStream != null) {
+        return;
       }
-    });
+      if (!identical(account, Accounts.heartbeat)) {
+        _fetchingToken = false;
+        startLiveMsgStream();
+        return;
+      }
+      if (res case Success(:final response)) {
+        await initDm(dmInfo = response);
+      }
+    } catch (_) {
+      // Network changes should leave the next resume free to reconnect.
+    } finally {
+      if (epoch == _streamEpoch) _fetchingToken = false;
+    }
   }
 
   Future<void> initDm(LiveDmInfoData info) async {
-    if (info.hostList.isEmpty) return;
+    if (isClosed || _msgStream != null || info.hostList.isEmpty) return;
     _msgStream =
         LiveMessageStream(
             streamToken: info.token,
@@ -210,6 +240,8 @@ mixin _LiveDMStreamMixin
   }
 
   void stopLiveMsgStream() {
+    _streamEpoch++;
+    _fetchingToken = false;
     _msgStream?.close();
     _msgStream = null;
   }

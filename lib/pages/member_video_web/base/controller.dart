@@ -30,13 +30,18 @@ abstract class BaseVideoWebCtr<R, T, V> extends CommonListController<R, T>
 
   void queryBySort(V value) {
     if (isLoading) return;
+    if (scrollController.hasClients) scrollController.jumpTo(0);
     order.value = value;
     onReload();
   }
 
   void jumpToPage(int page) {
+    if (isLoading || page < 1 || (totalPage != null && page > totalPage!)) {
+      return;
+    }
     isEnd = false;
     reload = true;
+    if (scrollController.hasClients) scrollController.jumpTo(0);
     this.page = page;
     loadingState.value = LoadingState.loading();
     queryData();

@@ -58,6 +58,19 @@ class _MemberVideoWebState
 
   @override
   Widget? buildTags(ColorScheme colorScheme) {
+    if (controller.showingAppArchive) {
+      return SliverToBoxAdapter(
+        child: Padding(
+          padding: const .fromLTRB(14, 4, 14, 10),
+          child: Text(
+            '网页投稿暂时不可用，已切换到 App 投稿。下拉可重试网页版。',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      );
+    }
     if (controller.tags case final tags?) {
       return SliverPinnedHeader(
         backgroundColor: colorScheme.surface,
@@ -79,7 +92,7 @@ class _MemberVideoWebState
                 bgColor: isCurr ? colorScheme.secondaryContainer : null,
                 textColor: isCurr ? colorScheme.onSecondaryContainer : null,
                 onTap: (_) {
-                  if (isCurr) return;
+                  if (isCurr || controller.isLoading) return;
                   controller
                     ..tid = item.tid ?? 0
                     ..specialType = item.specialType

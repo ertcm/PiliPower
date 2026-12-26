@@ -1,4 +1,5 @@
 import 'package:PiliPlus/common/skeleton/skeleton.dart';
+import 'package:PiliPlus/pages/video/reply/widgets/reply_header_layout.dart';
 import 'package:material_ui/material_ui.dart';
 
 class VideoReplySkeleton extends StatelessWidget {
@@ -16,14 +17,23 @@ class VideoReplySkeleton extends StatelessWidget {
               spacing: 12,
               children: [
                 ClipOval(
-                  child: Container(width: 34, height: 34, color: bgColor),
+                  child: Container(
+                    width: kReplyAvatarSize,
+                    height: kReplyAvatarSize,
+                    color: bgColor,
+                  ),
                 ),
                 Container(width: 80, height: 13, color: bgColor),
               ],
             ),
           ),
           Padding(
-            padding: const .only(top: 4, left: 57, right: 6, bottom: 6),
+            padding: const .only(
+              top: 4,
+              left: 12 + kReplyUnameDx,
+              right: 14,
+              bottom: 6,
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

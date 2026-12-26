@@ -1,6 +1,5 @@
 import 'package:PiliPlus/common/skeleton/video_card_h.dart';
 import 'package:PiliPlus/common/sliver_single_child_delegate.dart';
-import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/common/widgets/flutter/refresh_indicator.dart'
     show displacement;
 import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
@@ -10,10 +9,12 @@ import 'package:PiliPlus/common/widgets/refresh_indicator.dart';
 import 'package:PiliPlus/common/widgets/scroll_physics.dart'
     show platformAlwaysClampingPhysics;
 import 'package:PiliPlus/common/widgets/sliver/sliver_pinned_header.dart';
+import 'package:PiliPlus/common/widgets/sort_menu.dart';
 import 'package:PiliPlus/common/widgets/view_sliver_safe_area.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models/common/image_preview_type.dart';
 import 'package:PiliPlus/models/common/image_type.dart';
+import 'package:PiliPlus/models/common/member/archive_order_type_app.dart';
 import 'package:PiliPlus/models/common/member/user_info_type.dart';
 import 'package:PiliPlus/models/member/info.dart';
 import 'package:PiliPlus/models_new/space/space_archive/item.dart';
@@ -200,23 +201,11 @@ class _HorizontalMemberPageState extends State<HorizontalMemberPage> {
   }
 
   Widget _buildSortBtn() {
-    return TextButton.icon(
-      style: Style.buttonStyle,
-      onPressed: () => _controller
-        ..lastAid = widget.videoDetailController.aid.toString()
-        ..queryBySort(),
-      icon: Icon(
-        Icons.sort,
-        size: 16,
-        color: colorScheme.secondary,
-      ),
-      label: Text(
-        _controller.order.label,
-        style: TextStyle(
-          fontSize: 13,
-          color: colorScheme.secondary,
-        ),
-      ),
+    return SortMenu<ArchiveOrderTypeApp>(
+      tooltip: '投稿排序',
+      value: _controller.order,
+      items: ArchiveOrderTypeApp.values,
+      onSelected: _controller.queryBySort,
     );
   }
 

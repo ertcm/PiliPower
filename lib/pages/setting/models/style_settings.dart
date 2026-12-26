@@ -214,6 +214,14 @@ List<SettingsModel> get styleSettings => [
     defaultVal: false,
     needReboot: true,
   ),
+
+  const SwitchModel(
+    title: '全部关注UP的未读提醒',
+    subtitle: '开启「动态页显示所有已关注UP主」后，根据哔哩哔哩返回的更新列表补齐红点',
+    leading: Icon(Icons.notifications_active_outlined),
+    setKey: SettingBoxKey.dynamicsShowAllFollowedUpUnread,
+    defaultVal: false,
+  ),
   const SwitchModel(
     title: '动态页展开正在直播UP列表',
     leading: Icon(Icons.live_tv),

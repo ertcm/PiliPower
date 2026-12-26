@@ -29,6 +29,10 @@ import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/play_url_refresh.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/session_buffer.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/track_routes.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/vod_diagnostics.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/playback_watchdog.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/frame_guard.dart';
 import 'package:PiliPlus/pages/danmaku/native_danmaku.dart';
@@ -99,6 +103,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       videoPlayerController?.state.position.inMilliseconds ?? 0;
 
   final RxInt buffered = RxInt(0);
+  final _sessionBuffer = SessionBuffer();
 
   final RxInt duration = RxInt(0);
 
@@ -429,10 +434,13 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   // 关联弹幕控制器
   DanmakuController<DanmakuExtra>? danmakuController;
   int _seekRevision = 0;
+  int _appliedReopenSeek = -1;
+  int? _trackingBeforeOpen;
   int get seekRevision => _seekRevision;
   bool showDanmaku = true;
   Set<int> dmState = <int>{};
   late final mergeDanmaku = Pref.mergeDanmaku;
+  late final mergeDanmakuUsers = Pref.mergeDanmakuUsers;
   late final String midHash = getCrc32(
     ascii.encode(Accounts.main.mid.toString()),
     0,
@@ -717,16 +725,98 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   int _sourceRevision = 0;
   Future<void>? _opening;
   Future<void>? _reopening;
+  final _lease = PlayUrlRefresh();
+  bool _addressRejected = false;
+
+  TrackRoutes? _routes;
+  MediaProbe? _mediaProbe;
+  VodDiagnostics? _vodTrace;
+  bool _openError = false;
+  bool _movedSinceOpen = false;
+  final mediaFailure = ''.obs;
+
+  void _endProbes() {
+    _mediaProbe?.close();
+    _mediaProbe = null;
+  }
+
+  void _releaseRoutes() {
+    _routes?.close();
+    _routes = null;
+    _endProbes();
+    _openError = false;
+  }
+
+  void _cancelLease() {
+    mediaFailure.value = '';
+    _releaseRoutes();
+    _vodTrace?.close();
+    _vodTrace = null;
+    _lease.reset();
+    _addressRejected = false;
+  }
+
+  // Use the transport error backoff to validate tracks in parallel.
+  // A normal production open never waits for or starts extra network probes.
+  void _checkRoutes(String message) {
+    final network = dataSource;
+    final routes = _routes;
+    if (isLive ||
+        network is! NetworkSource ||
+        routes == null ||
+        !_autoPlay ||
+        !_recovery.active ||
+        _addressRejected) {
+      return;
+    }
+    _openError = true;
+    final pair = routes.current;
+    // "Failed to open edl://..." includes both and identifies neither.
+    final track = TrackRoutes.failedTrack(message, pair);
+    if (track == 'video' || track == 'audio') {
+      mediaFailure.value = track == 'video' ? '视频线路打开失败' : '音频线路打开失败';
+    } else if (mediaFailure.value.isEmpty &&
+        VodLabels.problem(message) == 'timeout') {
+      mediaFailure.value = '媒体连接超时';
+    }
+    if (network.videoBackups.isEmpty && network.audioBackups.isEmpty) return;
+    if (track != null) {
+      routes.reject(track == 'video' ? pair.video : pair.audio);
+    }
+    final probe = _mediaProbe ??= MediaProbe();
+    final step = _vodTrace?.step;
+    routes.prepare((url) async {
+      final result = await probe(url);
+      if (identical(_routes, routes) && _vodTrace?.step == step) {
+        _vodTrace?.packet(
+          url,
+          url == network.audioSource || network.audioBackups.contains(url),
+          network,
+          result,
+          validation: true,
+        );
+      }
+      return result;
+    }, audioOnly: onlyPlayAudio.value);
+  }
+
+  bool get _renewDue =>
+      !isLive &&
+      !_processing &&
+      _lease.due(dataSource, force: _addressRejected);
+
   Media? _currentMedia;
   Duration _resumeAt = Duration.zero;
   Duration get resumePosition => _resumeAt;
   late final _recovery = PlaybackWatchdog(
+    busy: () => _processing || _reopening != null,
     onRetry: (attempt) {
       if (_playerCount == 0 || _processing || _reopening != null) return;
       unawaited(_retrySource(attempt));
     },
     onExhausted: () {
       if (_playerCount == 0) return;
+      _vodTrace?.exhausted();
       isBuffering.value = false;
       dataStatus.value = DataStatus.error;
       unawaited(pause());
@@ -791,6 +881,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (epoch != _pictureEpoch || !monitoring()) return;
     final pos = player.state.position.inMilliseconds;
     _trace(1, stamp == null ? null : stamp ~/ 1000000);
+    _vodTrace?.tick(
+      pos,
+      player.state.buffer.inMilliseconds,
+      stamp,
+      isBuffering.value,
+    );
     final stalled = _picture.sample(
       now: _pictureClock.elapsedMilliseconds,
       stamp: stamp,
@@ -813,11 +909,14 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       return;
     }
     _trace(3);
+    _vodTrace?.retry(1, 'frame');
     if (_changeCodec?.call(_resumeAt) == true) return;
     await _retrySource(1);
   }
 
   void _detachSource() {
+    _sessionBuffer.reset();
+    _cancelLease();
     _stopPicture();
     _changeCodec = null;
     _rememberCodec = _onReopened = null;
@@ -866,6 +965,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }) async {
     // Serialize operations on the shared native player. Skip queued requests
     // superseded by a newer episode or quality selection before they open.
+    _cancelLease();
     _stopPicture();
     _frameBudget = frameBudget;
     _changeCodec = changeCodec;
@@ -926,6 +1026,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       if (current()) onInit?.call();
     } catch (err, stackTrace) {
       if (!current()) return;
+      _vodTrace?.command(false);
       _recovery.stop();
       isBuffering.value = false;
       dataStatus.value = DataStatus.error;
@@ -1008,7 +1109,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
     final player = await Player.create(
       configuration: PlayerConfiguration(
-        logLevel: kDebugMode ? .warn : .error,
+        logLevel: kDebugMode || VodDiagnostics.enabled ? .warn : .error,
         options: opt,
       ),
     );
@@ -1106,7 +1207,25 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       extras: extras.isEmpty ? null : extras,
     );
     _currentMedia = media;
+    if (!isLive && dataSource is NetworkSource) {
+      _movedSinceOpen = false;
+      final routes = _routes = dataSource.routes();
+      if (VodDiagnostics.enabled && Platform.isAndroid) {
+        _vodTrace = VodDiagnostics()
+          ..open(
+            player,
+            dataSource,
+            routes.current,
+            audioOnly: onlyPlayAudio.value,
+            attempt: 0,
+            renewed: false,
+            hwdec: hwdec,
+          );
+      }
+    }
+    _sessionBuffer.reset();
     await player.open(media, play: false).timeout(const Duration(seconds: 18));
+    if (current()) _vodTrace?.command(true);
   }
 
   void _startRecovery() {
@@ -1121,64 +1240,167 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       return null;
     }
     if (_reopening != null) return _reopening;
-    _autoPlay = true;
-    _startRecovery();
-    return _retrySource(0);
+    if (_autoPlay) _startRecovery();
+    return _retrySource(0, forceRenew: !isLive, allowPaused: true);
   }
 
-  Future<void> _retrySource(int attempt) async {
+  Future<void> _retrySource(
+    int attempt, {
+    bool forceRenew = false,
+    bool allowPaused = false,
+    bool seeking = false,
+  }) async {
     final player = _videoPlayerController;
     final media = _currentMedia;
     if (media == null ||
         player == null ||
         _reopening != null ||
-        !_recovery.active) {
+        _processing ||
+        (!_recovery.active && !allowPaused)) {
       return;
     }
-    final source = _sourceRevision;
-    final recovery = _recovery.revision;
+    final revision = _sourceRevision;
+    final original = dataSource;
     bool current() =>
         _playerCount > 0 &&
-        source == _sourceRevision &&
-        recovery == _recovery.revision &&
-        _recovery.active &&
+        revision == _sourceRevision &&
         identical(player, _videoPlayerController);
     final done = Completer<void>();
     _stopPicture();
     _reopening = done.future;
     try {
       dataStatus.value = .loading;
-      final selected = media.copyWith(
-        uri: dataSource.mpvInput(
+      RenewedSource? renewed;
+      // If every available pair has failed, obtain a new signed playlist
+      // for the final attempt, still under the same finite recovery budget.
+      final needsFresh =
+          original is NetworkSource &&
+          _openError &&
+          attempt > 0 &&
+          original.videoBackups.length < attempt &&
+          original.audioBackups.length < attempt;
+      final force = forceRenew || _addressRejected || needsFresh;
+      _vodTrace?.retry(
+        attempt,
+        forceRenew
+            ? 'manual'
+            : _addressRejected
+            ? 'rejected'
+            : needsFresh
+            ? 'refresh'
+            : _renewDue
+            ? 'expiry'
+            : _openError
+            ? 'transport'
+            : 'stall',
+      );
+      if (!isLive &&
+          original is NetworkSource &&
+          _lease.due(original, force: force)) {
+        // The old source may still be playing buffered frames while the
+        // renewal request is pending. Never overwrite a pending backward seek.
+        if (!seeking && player.state.playing) {
+          _trackingBeforeOpen = _seekRevision;
+        }
+        renewed = await _lease.load(original, current, force: force);
+        _trackingBeforeOpen = null;
+        if (!current() || !identical(original, dataSource)) return;
+        if (renewed != null && !renewed.current()) return;
+      }
+      final selectedSource = renewed?.source ?? original;
+      StreamPair? pair;
+      if (!isLive && selectedSource is NetworkSource) {
+        if (renewed != null || attempt == 0) _releaseRoutes();
+        final routes = _routes ??= selectedSource.routes();
+        pair = await routes.next(
+          renewed == null ? attempt : 0,
+          audioOnly: onlyPlayAudio.value,
+        );
+        if (!current() ||
+            !identical(routes, _routes) ||
+            !identical(original, dataSource) ||
+            (renewed != null && !renewed.current())) {
+          return;
+        }
+        _endProbes();
+        _openError = _movedSinceOpen = false;
+        mediaFailure.value = '';
+        _vodTrace?.open(
+          player,
+          selectedSource,
+          pair,
           audioOnly: onlyPlayAudio.value,
           attempt: attempt,
+          renewed: renewed != null,
+          hwdec: hwdec,
+        );
+      }
+      final intent = ReopenIntent(_seekRevision);
+      final selected = media.copyWith(
+        uri: selectedSource.mpvInput(
+          audioOnly: onlyPlayAudio.value,
+          attempt: renewed == null ? attempt : 0,
+          route: pair,
         ),
         start: isLive ? null : _resumeAt,
       );
-      // Pause or a page switch while open() waits must prevent autoplay.
+      // Do not play a newly opened stream until the owner has been checked
+      // again. A seek or a pause may arrive at any await below.
+      _sessionBuffer.reset();
       await player
           .open(selected, play: false)
           .timeout(const Duration(seconds: 10));
       if (!current()) return;
+      _vodTrace?.command(true);
+      if (!isLive && player.state.rate != playbackSpeed) {
+        await player.setRate(playbackSpeed).timeout(const Duration(seconds: 3));
+        if (!current()) return;
+      }
+      if (renewed != null) {
+        if (!renewed.commit()) {
+          dataStatus.value = DataStatus.error;
+          await pause();
+          return;
+        }
+        dataSource = renewed.source;
+        _addressRejected = false;
+      }
+      _currentMedia = selected;
       dataStatus.value = .loaded;
-      await player.play();
-      if (current()) {
+      final resumed = await intent.settle(
+        current: current,
+        playRequested: () => _autoPlay && _recovery.active,
+        seekRevision: () => _seekRevision,
+        seekLatest: () => _seekPlayer(player, _resumeAt),
+        applied: (revision) {
+          if (!isLive) _appliedReopenSeek = revision;
+        },
+        play: player.play,
+        pause: player.pause,
+      );
+      if (!current()) return;
+      if (resumed && _autoPlay && _recovery.active) {
         _watchPicture();
         audioSessionHandler?.setActive(true);
-        _onReopened?.call();
       }
+      _onReopened?.call();
     } catch (_) {
-      if (current()) _recovery.failed();
-    } finally {
-      if (source == _sourceRevision && dataStatus.loading && _playerCount > 0) {
-        dataStatus.value = .loaded;
+      if (current()) {
+        _vodTrace?.command(false);
+        if (_recovery.active) {
+          _recovery.failed();
+        } else {
+          dataStatus.value = DataStatus.error;
+        }
       }
+    } finally {
+      if (current() && dataStatus.loading) dataStatus.value = .loaded;
+      _trackingBeforeOpen = null;
       _reopening = null;
       done.complete();
     }
   }
 
-  // 开始播放
   Future<void> _initializePlayer(bool Function() current) async {
     if (_instance == null) return;
     // 设置倍速
@@ -1221,12 +1443,34 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _updatePlaybackState(debugLabel: 'onVideoPaused');
   }
 
+  bool get _syncIdleBuffer =>
+      Platform.isAndroid &&
+      !isLive &&
+      !_processing &&
+      _reopening == null &&
+      _currentMedia != null &&
+      !dataStatus.error &&
+      !playerStatus.isCompleted &&
+      ((!_autoPlay && playerStatus == .paused) || isBuffering.value);
+
+  void _publishIdleBuffer() {
+    if (_syncIdleBuffer && _playerCount > 0) {
+      _updatePlaybackState(debugLabel: 'onVideoPaused');
+    }
+  }
+
   void _updatePlaybackState({Duration? position, String? debugLabel}) {
+    final player = _videoPlayerController;
+    if (player == null) return;
+    final playhead = position ?? player.state.position;
     videoPlayerServiceHandler?.onUpdateState(
       playerStatus,
       isBuffering.value,
       isLive,
-      position: position ?? _videoPlayerController!.state.position,
+      position: playhead,
+      bufferedPosition: _processing || isLive
+          ? Duration.zero
+          : _sessionBuffer.at(playhead, player.state.duration),
       speed: playbackSpeed,
       debugLabel: debugLabel,
     );
@@ -1296,13 +1540,34 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       stream.position.listen((Duration position) {
         if (_picture.hold && _recovery.active) return;
         final posInSeconds = position.inSeconds;
-        if (_recovery.active && !_processing && _reopening == null) {
-          if (position > _resumeAt) _resumeAt = position;
+        if (_recovery.active &&
+            !_processing &&
+            (_reopening == null || _trackingBeforeOpen == _seekRevision)) {
+          if (position > _resumeAt) {
+            if (_openError && _reopening == null) {
+              // A short transport error can recover while the retry timer
+              // is armed. Never reuse stale validation on a later failure.
+              _routes?.recovered();
+              _endProbes();
+              _openError = false;
+              mediaFailure.value = '';
+            }
+            _movedSinceOpen = true;
+            _vodTrace?.progress();
+            _resumeAt = position;
+          }
           _recovery.position(position.inMilliseconds);
         }
 
         if (posInSeconds != this.position.value) {
-          if (posInSeconds == 0 && playerStatus.isPlaying) {
+          // AudioService extrapolates playback but cannot infer buffer depth.
+          // Refresh the platform snapshot on first progress and at a low rate.
+          if (playerStatus.isPlaying &&
+              (posInSeconds == 0 ||
+                  (!isLive &&
+                      Platform.isAndroid &&
+                      (this.position.value == 0 ||
+                          posInSeconds ~/ 5 != this.position.value ~/ 5)))) {
             _updatePlaybackState(position: position);
           }
 
@@ -1320,32 +1585,83 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         _updateIOSPip();
       }),
       stream.buffer.listen((Duration buffer) {
+        if (_playerCount == 0 || !identical(player, _videoPlayerController)) {
+          return;
+        }
         buffered.value = buffer.inSeconds;
+        if (!isLive && _currentMedia != null) {
+          _sessionBuffer.update(
+            buffer,
+            onIdle: _syncIdleBuffer ? _publishIdleBuffer : null,
+          );
+        }
       }),
       stream.buffering.listen((bool buffering) {
         if (_playerCount == 0 || dataStatus.error) return;
         isBuffering.value = buffering && _autoPlay;
         _trace(5);
         _recovery.buffering(isBuffering.value);
+        if (isBuffering.value && _reopening == null && _renewDue) {
+          _recovery.failed();
+        }
         if (!playerStatus.isCompleted) {
           _stopWakeLockTimer();
           _updatePlaybackState();
         }
       }),
+      if (VodDiagnostics.enabled)
+        stream.log.listen((event) {
+          if (identical(player, _videoPlayerController)) {
+            _vodTrace?.error(event.text, log: true);
+          }
+        }),
       stream.error.listen((String event) {
         if (_playerCount == 0 || !identical(player, _videoPlayerController)) {
           return;
         }
+        _vodTrace?.error(event);
         if (event.startsWith('Could not open codec')) {
           SmartDialog.showToast('无法加载解码器，播放器可能切换至软解');
+          return;
+        }
+        final reason = VodLabels.problem(event);
+        final routes = _routes;
+        if (!isLive &&
+            routes != null &&
+            VodLabels.unrelated(event, routes.current)) {
+          // For example a failed external subtitle is not a failed DASH file.
           return;
         }
         if (event.startsWith('tcp: ffurl_read returned ') ||
             event.startsWith('Failed to open ') ||
             event.startsWith('Can not open external file ') ||
-            event.startsWith('HTTP error ')) {
+            event.startsWith('HTTP error ') ||
+            (!isLive &&
+                _routes != null &&
+                const {
+                  'timeout',
+                  'tls',
+                  'socket',
+                  'dns',
+                  'http',
+                  'open',
+                }.contains(reason))) {
           if (dataSource is NetworkSource) {
-            _recovery.failed();
+            if (!isLive &&
+                _reopening == null &&
+                const {403, 410}.contains(VodLabels.status(event))) {
+              _addressRejected = true;
+            }
+            _checkRoutes(event);
+            _recovery.failed(
+              opening:
+                  !_movedSinceOpen &&
+                  routes != null &&
+                  !isLive &&
+                  (reason == 'timeout' ||
+                      reason == 'open' ||
+                      TrackRoutes.failedTrack(event, routes.current) != null),
+            );
           } else if (event.startsWith('Failed to open file')) {
             dataStatus.value = DataStatus.error;
             isBuffering.value = false;
@@ -1361,9 +1677,19 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   /// 移除事件监听
   void _removeListeners() {
+    _vodTrace?.close();
+    _vodTrace = null;
     _subscriptions?.forEach((e) => e.cancel());
     _subscriptions?.clear();
     _subscriptions = null;
+  }
+
+  Future<void> _seekPlayer(Player player, Duration position) {
+    // NativePlayer.state.buffer still describes the previous demuxer window
+    // when the seek command completes. Wait for a new cache-time event.
+    _sessionBuffer.reset();
+    buffered.value = position.inSeconds;
+    return player.seek(position);
   }
 
   /// 跳转至指定位置
@@ -1379,7 +1705,19 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     try {
       final player = _videoPlayerController;
       if (player == null) return;
-      await player.seek(position);
+      final pending = _reopening;
+      if (pending != null) {
+        await pending;
+      } else if (_renewDue) {
+        await _retrySource(0, allowPaused: true, seeking: true);
+      }
+      if (_playerCount == 0 ||
+          source != _sourceRevision ||
+          seek != _seekRevision ||
+          !identical(player, _videoPlayerController)) {
+        return;
+      }
+      if (seek != _appliedReopenSeek) await _seekPlayer(player, position);
       if (_playerCount == 0 ||
           source != _sourceRevision ||
           seek != _seekRevision ||
@@ -1422,8 +1760,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     // 播放时自动隐藏控制条
     if (hideControls) controls = false;
     // repeat为true，将从头播放
+    final episode = _sourceRevision;
     if (repeat) {
       await seekTo(Duration.zero);
+      if (episode != _sourceRevision || !_autoPlay || _playerCount == 0) return;
     }
 
     final player = _videoPlayerController;
@@ -1434,6 +1774,19 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       return;
     }
     if (!_recovery.active) _startRecovery();
+    if (_reopening case final pending?) {
+      await pending;
+      if (!_autoPlay ||
+          source != _sourceRevision ||
+          _playerCount == 0 ||
+          !identical(player, _videoPlayerController) ||
+          player.state.playing) {
+        return;
+      }
+    } else if (_renewDue) {
+      await _retrySource(0);
+      return;
+    }
     final revision = _recovery.revision;
     try {
       await player.play();
@@ -1623,8 +1976,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   // 双击播放、暂停
   Future<void> onDoubleTapCenter() async {
     if (!isLive && isCompleted) {
-      await videoPlayerController!.seek(Duration.zero);
-      await videoPlayerController!.play();
+      await play(repeat: true);
     } else if (videoPlayerController!.state.playing) {
       await pause();
     } else {

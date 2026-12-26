@@ -39,21 +39,31 @@ class DanmakuSegment {
     Iterable<DanmakuElem> items, {
     required RuleFilter filters,
     required bool merge,
+    bool countUsers = false,
     String? self,
   }) {
-    final unique = merge ? <String, DanmakuElem>{} : null;
+    // PiliPlus #2476 (Meteor-3). Keep list navigation independent of merging.
+    final unique = merge ? <(int, String), DanmakuElem>{} : null;
+    final authors = merge && countUsers ? <(int, String, String)>{} : null;
     for (final item in items) {
       if (item.progress < 0 || item.content.isEmpty) continue;
       item.isSelf = self != null && self.isNotEmpty && item.midHash == self;
       if (!item.isSelf && filters.count > 0 && filters.remove(item)) continue;
       rows.add(item);
       if (!item.isSelf && unique != null) {
-        final first = unique[item.content];
+        final window = item.progress ~/ 15000;
+        final key = (window, item.content);
+        final first = unique[key];
+        // A missing sender hash must not conflate unrelated anonymous senders.
+        final increment =
+            authors == null ||
+            item.midHash.isEmpty ||
+            authors.add((window, item.content, item.midHash));
         if (first != null) {
-          first.count++;
+          if (increment) first.count++;
           continue;
         }
-        unique[item.content] = item..count = 1;
+        unique[key] = item..count = 1;
       }
       (buckets[item.progress ~/ 100] ??= []).add(item);
     }

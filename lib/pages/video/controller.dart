@@ -811,13 +811,32 @@ class VideoDetailController extends GetxController
     return null;
   }
 
-  NetworkSource _mediaSource() {
+  NetworkSource _mediaSource({bool allowRefresh = true}) => _makeNetworkSource(
+    data: data,
+    firstVideo: firstVideo,
+    videoUrl: videoUrl!,
+    audioUrl: audioUrl,
+    audioCode: currentAudioQa?.code,
+    allowRefresh: allowRefresh,
+  );
+
+  NetworkSource _makeNetworkSource({
+    required PlayUrlModel data,
+    required VideoItem firstVideo,
+    required String videoUrl,
+    required String? audioUrl,
+    required int? audioCode,
+    bool allowRefresh = true,
+  }) {
+    final account = Accounts.video;
     final dash = data.dash;
     final files = data.durl;
-    Iterable<String> videoCandidates = firstVideo.playUrls;
+    Iterable<String> videoCandidates = VideoUtils.recoveryUrls(
+      firstVideo.playUrls,
+    );
     if (dash?.video?.isNotEmpty != true && files != null && files.isNotEmpty) {
       if (files.length == 1) {
-        videoCandidates = files.single.playUrls;
+        videoCandidates = VideoUtils.recoveryUrls(files.single.playUrls);
       } else {
         // Keep the full timeline on retry even if only one part has a backup.
         final alternatives = <String>[];
@@ -838,16 +857,126 @@ class VideoDetailController extends GetxController
     final audio = dash?.audio
         ?.where(
           (track) =>
-              track.id == currentAudioQa?.code ||
+              track.id == audioCode ||
               (audioUrl != null && track.playUrls.contains(audioUrl)),
         )
         .firstOrNull;
     return NetworkSource(
-      videoSource: videoUrl!,
+      videoSource: videoUrl,
       audioSource: audioUrl,
+      codec: firstVideo.codecs,
+      quality: firstVideo.id,
+      audioId: audio?.id,
+      refresh: allowRefresh
+          ? (token, current) => _renewPlaySource(
+              token,
+              () => current() && identical(account, Accounts.video),
+              () => identical(account, Accounts.video),
+            )
+          : null,
       videoCandidates: videoCandidates,
-      audioCandidates: audio?.playUrls ?? const [],
+      audioCandidates: audio == null
+          ? const []
+          : VideoUtils.recoveryUrls(audio.playUrls),
     );
+  }
+
+  /// Keep the existing player, settings and progress while fetching a new
+  /// lease. Never publish an update prepared for a previous page/account.
+  Future<RenewedSource?> _renewPlaySource(
+    CancelToken token,
+    bool Function() current,
+    bool Function() sameAccount,
+  ) async {
+    if (!ownsPlayer || isQuerying || isFileSource || !current()) return null;
+    final episode = (bvid, cid.value, epId, _episodeRevision);
+    final before = data;
+    final request = _qualityRequest;
+    final language = currLang.value;
+    final quality = currentVideoQa.value?.code ?? firstVideo.id;
+    final codec = currentDecodeFormats;
+    final audio = currentAudioQa?.code;
+    final chosen = _manualCodec;
+    bool pageCurrent() =>
+        ownsPlayer &&
+        !isQuerying &&
+        sameAccount() &&
+        identical(before, data) &&
+        identical(request, _qualityRequest) &&
+        episode == (bvid, cid.value, epId, _episodeRevision) &&
+        currLang.value == language &&
+        currentDecodeFormats == codec &&
+        chosen == _manualCodec &&
+        (currentVideoQa.value?.code ?? firstVideo.id) == quality &&
+        currentAudioQa?.code == audio;
+    bool valid() => !token.isCancelled && current() && pageCurrent();
+
+    final result = await _getVideoUrl(quality, token, language);
+    if (!valid() || result is! Success<PlayUrlModel>) return null;
+    final response = result.response;
+    if (response.dash?.video?.isNotEmpty == true) {
+      await VideoUtils.supplementQualities(
+        response,
+        quality,
+        (q) async =>
+            (await _getVideoUrl(q, token, language)).dataOrNull?.dash?.video,
+        current: valid,
+      );
+    }
+    if (!valid()) return null;
+    final stream = VideoUtils.resolveStreams(
+      response,
+      quality: quality,
+      audioQuality: audio ?? plPlayerController.cacheAudioQa,
+      codecs: [
+        codec,
+        ...tvCodecOrder(preferCodecs, _capabilities).where((c) => c != codec),
+      ],
+    );
+    // A refresh must not silently discard a manually selected stream.
+    if (stream.video.id != quality ||
+        (chosen != null && stream.codec != chosen) ||
+        (audio != null && stream.audio?.code != audio) ||
+        (language != null &&
+            response.curLanguage != null &&
+            language != response.curLanguage)) {
+      return null;
+    }
+    final fresh = _makeNetworkSource(
+      data: response,
+      firstVideo: stream.video,
+      videoUrl: stream.videoUrl,
+      audioUrl: stream.audioUrl,
+      audioCode: stream.audio?.code,
+    );
+    return (
+      source: fresh,
+      current: pageCurrent,
+      commit: () {
+        if (!pageCurrent()) return false;
+        _commitStream(response, stream, language);
+        return true;
+      },
+    );
+  }
+
+  void _commitStream(
+    PlayUrlModel response,
+    SelectedStreams stream,
+    String? language,
+  ) {
+    _remember = null;
+    data = response;
+    firstVideo = stream.video;
+    currentDecodeFormats = stream.codec;
+    currentVideoQa.value = firstVideo.quality;
+    currentAudioQa = stream.audio;
+    videoUrl = stream.videoUrl;
+    audioUrl = stream.audioUrl;
+    languages.value = data.language?.items;
+    currLang.value = data.curLanguage ?? language;
+    volume = data.volume;
+    _setVideoHeight();
   }
 
   Future<void> retryPlayback() async {
@@ -865,6 +994,7 @@ class VideoDetailController extends GetxController
 
   Future<void> playerInit({
     bool? autoplay,
+    bool allowRefresh = true,
     bool autoFullScreenFlag = false,
   }) async {
     if (!_active || !isFileSource && videoUrl == null) return;
@@ -878,7 +1008,9 @@ class VideoDetailController extends GetxController
     if (seek == .zero) seek = null;
     seek ??= getFirstSegment();
     await plPlayerController.setDataSource(
-      isFileSource ? FileSource.fromEntry(entry) : _mediaSource(),
+      isFileSource
+          ? FileSource.fromEntry(entry)
+          : _mediaSource(allowRefresh: allowRefresh),
       frameBudget: isFileSource ? null : _frameBudget,
       changeCodec: _switchCodec,
       rememberCodec: _remember,
@@ -1082,18 +1214,7 @@ class VideoDetailController extends GetxController
           codecs: [hint, ...order],
         );
       }
-      _remember = null;
-      data = response;
-      firstVideo = stream.video;
-      currentDecodeFormats = stream.codec;
-      currentVideoQa.value = firstVideo.quality;
-      currentAudioQa = stream.audio;
-      videoUrl = stream.videoUrl;
-      audioUrl = stream.audioUrl;
-      languages.value = data.language?.items;
-      currLang.value = data.curLanguage ?? language;
-      volume = data.volume;
-      _setVideoHeight();
+      _commitStream(response, stream, language);
 
       if (!fromReset) {
         final progress = args.remove('progress');
@@ -1804,7 +1925,7 @@ class VideoDetailController extends GetxController
               Get.back();
               this.videoUrl = videoUrl;
               this.audioUrl = audioUrl;
-              playerInit();
+              playerInit(allowRefresh: false);
             },
             child: const Text('确定'),
           ),

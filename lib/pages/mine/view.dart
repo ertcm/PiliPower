@@ -1,4 +1,5 @@
 import 'dart:async' show Timer;
+import 'dart:io' show Platform;
 
 import 'package:PiliPlus/common/assets.dart';
 import 'package:PiliPlus/common/style.dart';
@@ -20,6 +21,7 @@ import 'package:PiliPlus/pages/mine/widgets/history_item.dart';
 import 'package:PiliPlus/pages/mine/widgets/item_layout.dart';
 import 'package:PiliPlus/pages/mine/widgets/later_item.dart';
 import 'package:PiliPlus/pages/mine/widgets/sub_item.dart';
+import 'package:PiliPlus/pages/scan_login/view.dart';
 import 'package:PiliPlus/utils/bili_utils.dart';
 import 'package:PiliPlus/utils/extension/get_ext.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
@@ -168,6 +170,15 @@ class _MediaPageState extends CommonPageState<MinePage>
             ),
             msgBadge(_mainController),
           ],
+          if (Platform.isAndroid)
+            IconButton(
+              iconSize: iconSize,
+              padding: padding,
+              style: style,
+              tooltip: '扫一扫',
+              onPressed: () => ScanLoginPage.open(context),
+              icon: const Icon(Icons.qr_code_scanner_rounded),
+            ),
           if (GStorage.reply != null)
             IconButton(
               iconSize: iconSize,

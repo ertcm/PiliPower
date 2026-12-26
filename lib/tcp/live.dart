@@ -1,9 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:PiliPlus/http/init.dart';
+import 'package:PiliPlus/tcp/live_frame_decoder.dart';
 import 'package:PiliPlus/services/logger.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -48,7 +47,7 @@ class PackageHeaderRes extends PackageHeader {
   final int headerSize;
 
   static PackageHeaderRes? fromBytesData(Uint8List data) {
-    if (data.length < 10) {
+    if (data.length < LiveFrameDecoder.headerSize) {
       logger.w('数据不足以解析PackageHeader');
       return null;
     }
@@ -60,6 +59,11 @@ class PackageHeaderRes extends PackageHeader {
     final operationCode = byteData.getUint32(8, Endian.big);
     final seq = byteData.getUint32(12, Endian.big);
 
+    if (headerSize < LiveFrameDecoder.headerSize ||
+        totalSize < headerSize ||
+        totalSize > data.length) {
+      return null;
+    }
     return PackageHeaderRes(
       totalSize: totalSize,
       headerSize: headerSize,
@@ -153,9 +157,10 @@ class LiveMessageStream {
     required this.servers,
   });
 
-  static final _zlib = ZLibDecoder();
+  LiveFrameDecoderWorker _decoder = LiveFrameDecoderWorker();
 
   bool _active = true;
+  bool get active => _active;
   WebSocketChannel? _channel;
   StreamSubscription? _socketSubscription;
   Timer? _timer;
@@ -183,11 +188,15 @@ class LiveMessageStream {
     try {
       Future<WebSocketChannel> getSocket() async {
         for (final server in servers) {
+          if (!_active) throw StateError('Live stream closed');
+          WebSocketChannel? channel;
           try {
-            final channel = WebSocketChannel.connect(Uri.parse(server));
-            await channel.ready;
+            channel = WebSocketChannel.connect(Uri.parse(server));
+            await channel.ready.timeout(const Duration(seconds: 8));
             return channel;
-          } catch (_) {}
+          } catch (_) {
+            unawaited(channel?.sink.close().catchError((_) {}));
+          }
         }
         throw Exception("all servers connect failed");
       }
@@ -207,35 +216,10 @@ class LiveMessageStream {
         onError: (_) => close(),
       );
       _channel?.sink.add(authPackage.marshal());
-    } catch (e) {
-      SmartDialog.showToast("弹幕地址链接失败: $e");
+    } catch (_) {
+      if (_active) SmartDialog.showToast('直播弹幕连接失败，请稍后重试');
+      close();
     }
-  }
-
-  @pragma('vm:notify-debugger-on-exception')
-  void _processingData(Uint8List data) {
-    try {
-      final subHeader = PackageHeaderRes.fromBytesData(data);
-      if (subHeader != null) {
-        if (_eventListeners.isNotEmpty) {
-          final msgBody = jsonDecode(
-            utf8.decode(
-              Uint8List.sublistView(
-                data,
-                subHeader.headerSize,
-                subHeader.totalSize,
-              ),
-            ),
-          );
-          for (final f in _eventListeners) {
-            f(msgBody);
-          }
-        }
-        if (subHeader.totalSize < data.length) {
-          _processingData(Uint8List.sublistView(data, subHeader.totalSize));
-        }
-      }
-    } catch (_) {}
   }
 
   Future<void> _heartBeat() async {
@@ -276,37 +260,58 @@ class LiveMessageStream {
 
   @pragma('vm:notify-debugger-on-exception')
   void onData(dynamic data) {
-    final header = PackageHeaderRes.fromBytesData(data as Uint8List);
-    if (header != null) {
-      //心跳包回复不用处理
-      if (header.operationCode == 3) return;
-      if (header.operationCode == 8) {
-        _heartBeat();
-      }
-      final List<int> decompressedData;
-      try {
-        switch (header.protocolVer) {
-          case 0:
-          case 1:
-            _processingData(data);
-            return;
-          case 2:
-            decompressedData = _zlib.convert(Uint8List.sublistView(data, 0x10));
-            break;
-          case 3:
-            decompressedData = Request.brotli.convert(
-              Uint8List.sublistView(data, 0x10),
-            );
-          //debugPrint('Body: ${utf8.decode()}');
-          default:
-            return;
+    if (!_active ||
+        data is! List<int> ||
+        data.length < LiveFrameDecoder.headerSize ||
+        data.length > LiveFrameDecoder.maxFrameBytes) {
+      return;
+    }
+    final bytes = data is Uint8List ? data : Uint8List.fromList(data);
+    // Keep at most one decode in flight. Resume only the socket we paused.
+    final socket = _socketSubscription;
+    socket?.pause();
+    unawaited(
+      _decodeFrame(bytes).whenComplete(() {
+        if (_active && identical(socket, _socketSubscription)) socket?.resume();
+      }),
+    );
+  }
+
+  Future<void> _decodeFrame(Uint8List data) async {
+    final decoder = _decoder;
+    try {
+      final result = await decoder
+          .decode(data)
+          .timeout(const Duration(seconds: 6));
+      if (!_active || !identical(decoder, _decoder)) return;
+      if (result.authenticated) unawaited(_heartBeat());
+      if (_eventListeners.isEmpty) return;
+      final listeners = List.of(_eventListeners, growable: false);
+      final batch = Stopwatch()..start();
+      for (final message in result.messages) {
+        if (!_active) break;
+        for (final listener in listeners) {
+          if (!_active) return;
+          try {
+            listener(message);
+          } catch (_) {
+            if (kDebugMode) logger.w('Live message handler failed');
+          }
         }
-        _processingData(
-          decompressedData is Uint8List
-              ? decompressedData
-              : Uint8List.fromList(decompressedData),
-        );
-      } catch (_) {}
+        // Let input and animation callbacks through during a large burst.
+        if (batch.elapsedMicroseconds >= 2500) {
+          await Future<void>.delayed(Duration.zero);
+          batch.reset();
+        }
+      }
+    } catch (error) {
+      if (!_active) return;
+      if ((error is TimeoutException || error is StateError) &&
+          identical(decoder, _decoder)) {
+        decoder.close();
+        _decoder = LiveFrameDecoderWorker();
+      }
+      if (kDebugMode) logger.w('Live frame dropped: ${error.runtimeType}');
     }
   }
 
@@ -315,10 +320,11 @@ class LiveMessageStream {
     if (kDebugMode) logger.i("$logTag close $hashCode");
     _timer?.cancel();
     _timer = null;
+    _decoder.close();
     _eventListeners.clear();
-    _socketSubscription?.cancel();
+    _socketSubscription?.cancel().ignore();
     _socketSubscription = null;
-    _channel?.sink.close();
+    _channel?.sink.close().ignore();
     _channel = null;
   }
 }

@@ -27,6 +27,8 @@ import 'package:PiliPlus/grpc/reply.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/reply.dart';
 import 'package:PiliPlus/http/video.dart';
+import 'package:PiliPlus/models/common/reply/keyword_rules.dart';
+import 'package:PiliPlus/pages/setting/pages/reply_keywords.dart';
 import 'package:PiliPlus/pages/article/view.dart';
 import 'package:PiliPlus/pages/dynamics/widgets/vote.dart';
 import 'package:PiliPlus/pages/member/widget/medal_widget.dart';
@@ -249,6 +251,50 @@ class ReplyItemGrpc extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (replyLevel == 0) return _buildRow(context);
+    return ValueListenableBuilder<ReplyKeywords>(
+      valueListenable: ReplyKeywords.changes,
+      builder: (context, rules, _) {
+        final action = rules.match(replyItem);
+        if (action == KeywordAction.hide) return const SizedBox.shrink();
+        return _styled(action, _buildRow(context));
+      },
+    );
+  }
+
+  static Widget _styled(KeywordAction action, Widget child) {
+    if (action != KeywordAction.dim) return child;
+    return Semantics(
+      label: '已灰化的评论',
+      child: ColorFiltered(
+        colorFilter: const ColorFilter.matrix(<double>[
+          .2126,
+          .7152,
+          .0722,
+          0,
+          0,
+          .2126,
+          .7152,
+          .0722,
+          0,
+          0,
+          .2126,
+          .7152,
+          .0722,
+          0,
+          0,
+          0,
+          0,
+          0,
+          .55,
+          0,
+        ]),
+        child: child,
+      ),
+    );
+  }
+
+  Widget _buildRow(BuildContext context) {
     final colorScheme = ColorScheme.of(context);
 
     VoidCallback? onTap, onLongpress;
@@ -615,37 +661,46 @@ class ReplyItemGrpc extends StatelessWidget {
     return Row(
       spacing: 2,
       children: [
-        if (onReply != null)
-          _replyTextButton(
-            label: '回复',
-            textStyle: textStyle,
-            icon: Icon(
-              Icons.reply,
-              size: 18,
-              color: colorScheme.outline.withValues(alpha: 0.8),
-            ),
-            onPressed: () {
-              feedBack();
-              onReply!(replyItem);
-            },
+        Expanded(
+          child: Wrap(
+            spacing: 2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (onReply != null)
+                _replyTextButton(
+                  label: '回复',
+                  textStyle: textStyle,
+                  icon: Icon(
+                    Icons.reply,
+                    size: 18,
+                    color: colorScheme.outline.withValues(alpha: 0.8),
+                  ),
+                  onPressed: () {
+                    feedBack();
+                    onReply!(replyItem);
+                  },
+                ),
+              if (replyControl.translationSwitch ==
+                  .TRANSLATION_SWITCH_SHOW_TRANSLATION)
+                _buildTranslateBtn(
+                  context,
+                  colorScheme,
+                  replyControl,
+                  textStyle,
+                )
+              else if (replyControl.cardLabels.isNotEmpty)
+                Text(
+                  dialogBtn != null
+                      ? replyControl.cardLabels.first.textContent
+                      : replyControl.cardLabels
+                            .map((e) => e.textContent)
+                            .join('  '),
+                  style: textStyle.copyWith(color: colorScheme.secondary),
+                ),
+              ?dialogBtn,
+            ],
           ),
-        if (replyControl.translationSwitch ==
-            .TRANSLATION_SWITCH_SHOW_TRANSLATION)
-          _buildTranslateBtn(
-            context,
-            colorScheme,
-            replyControl,
-            textStyle,
-          )
-        else if (replyControl.cardLabels.isNotEmpty)
-          Text(
-            dialogBtn != null
-                ? replyControl.cardLabels.first.textContent
-                : replyControl.cardLabels.map((e) => e.textContent).join('  '),
-            style: textStyle.copyWith(color: colorScheme.secondary),
-          ),
-        ?dialogBtn,
-        const Spacer(),
+        ),
         ZanButtonGrpc(replyItem: replyItem),
       ],
     );
@@ -705,59 +760,64 @@ class ReplyItemGrpc extends StatelessWidget {
       ),
     );
 
-    return InkWell(
-      borderRadius: borderRadius,
-      onTap: () => replyReply?.call(replyItem, childReply.id.toInt()),
-      onLongPress: showMore,
-      onSecondaryTap: PlatformUtils.isMobile ? null : showMore,
-      child: Padding(
-        padding: padding,
-        child: TextEllipsis.rich(
-          style: TextStyle(
-            height: 1.6,
-            fontSize: 14,
-            color: colorScheme.onSurface.withValues(alpha: 0.85),
-          ),
-          overflow: TextOverflow.ellipsis,
-          maxLines: 2,
-          TextSpan(
-            children: [
-              TextSpan(
-                text: childReply.member.name,
-                style: TextStyle(color: colorScheme.primary),
-                recognizer: NoDeadlineTapGestureRecognizer()
-                  ..onTap = () {
-                    feedBack();
-                    Get.toNamed(
-                      '/member?mid=${childReply.member.mid}',
-                    );
-                  },
-              ),
-              if (childReply.mid == upMid) ...[
-                const TextSpan(text: ' '),
-                const WidgetSpan(
-                  alignment: .middle,
-                  child: PBadge(
-                    text: 'UP',
-                    size: .small,
-                    isStack: false,
-                    fontSize: 9,
-                    textScaleFactor: 1,
-                  ),
+    final action = ReplyKeywords.changes.value.match(childReply);
+    if (action == KeywordAction.hide) return const SizedBox.shrink();
+    return _styled(
+      action,
+      InkWell(
+        borderRadius: borderRadius,
+        onTap: () => replyReply?.call(replyItem, childReply.id.toInt()),
+        onLongPress: showMore,
+        onSecondaryTap: PlatformUtils.isMobile ? null : showMore,
+        child: Padding(
+          padding: padding,
+          child: TextEllipsis.rich(
+            style: TextStyle(
+              height: 1.6,
+              fontSize: 14,
+              color: colorScheme.onSurface.withValues(alpha: 0.85),
+            ),
+            overflow: TextOverflow.ellipsis,
+            maxLines: 2,
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: childReply.member.name,
+                  style: TextStyle(color: colorScheme.primary),
+                  recognizer: NoDeadlineTapGestureRecognizer()
+                    ..onTap = () {
+                      feedBack();
+                      Get.toNamed(
+                        '/member?mid=${childReply.member.mid}',
+                      );
+                    },
                 ),
-                const TextSpan(text: ' '),
+                if (childReply.mid == upMid) ...[
+                  const TextSpan(text: ' '),
+                  const WidgetSpan(
+                    alignment: .middle,
+                    child: PBadge(
+                      text: 'UP',
+                      size: .small,
+                      isStack: false,
+                      fontSize: 9,
+                      textScaleFactor: 1,
+                    ),
+                  ),
+                  const TextSpan(text: ' '),
+                ],
+                if (childReply.root == childReply.parent)
+                  const TextSpan(text: ': ')
+                else if (childReply.mid != upMid)
+                  const TextSpan(text: ' '),
+                _buildMessage(
+                  context,
+                  colorScheme,
+                  childReply.content,
+                  childReply.replyControl,
+                ),
               ],
-              if (childReply.root == childReply.parent)
-                const TextSpan(text: ': ')
-              else if (childReply.mid != upMid)
-                const TextSpan(text: ' '),
-              _buildMessage(
-                context,
-                colorScheme,
-                childReply.content,
-                childReply.replyControl,
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -1197,6 +1257,19 @@ class ReplyItemGrpc extends StatelessWidget {
             leading: Icon(Icons.delete_outlined, color: errorColor, size: 19),
             title: Text('删除', style: style.copyWith(color: errorColor)),
           ),
+        ListTile(
+          leading: const Icon(Icons.filter_alt_outlined),
+          title: Text('评论关键词屏蔽', style: style),
+          onTap: () {
+            final navigator = Navigator.of(context)..pop();
+            ReplyKeywordsPage.open(
+              navigator.context,
+              name: ReplyKeywords.displayName(item),
+              uid: ReplyKeywords.uid(item),
+              message: message,
+            );
+          },
+        ),
         if (ownerMid.isZero)
           ListTile(
             onTap: () {

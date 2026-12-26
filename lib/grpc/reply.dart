@@ -2,8 +2,10 @@ import 'package:PiliPlus/common/constants.dart';
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart';
 import 'package:PiliPlus/grpc/bilibili/pagination.pb.dart';
 import 'package:PiliPlus/grpc/grpc_req.dart';
+import 'package:PiliPlus/grpc/reply_order.dart';
 import 'package:PiliPlus/grpc/url.dart';
 import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/models/common/reply/keyword_rules.dart';
 import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:fixnum/fixnum.dart';
@@ -12,10 +14,15 @@ abstract final class ReplyGrpc {
   static bool antiGoodsReply = Pref.antiGoodsReply;
   static var blockAtOnlyReply = Pref.blockAtOnlyReply;
   static var blockReplyAtCount = Pref.blockReplyAtCount;
-  static RegExp replyRegExp = RegExp(
-    Pref.banWordForReply,
-    caseSensitive: false,
-  );
+  static RegExp replyRegExp = _legacyPattern();
+  static RegExp _legacyPattern() {
+    try {
+      return RegExp(Pref.banWordForReply, caseSensitive: false);
+    } on FormatException {
+      return RegExp('');
+    }
+  }
+
   static bool enableFilter = replyRegExp.pattern.isNotEmpty;
 
   // static Future replyInfo({required int rpid}) {
@@ -101,7 +108,8 @@ abstract final class ReplyGrpc {
         _blockReplyAtCount(reply) ||
         _blockAtOnlyReply(reply) ||
         (antiGoodsReply && _needRemoveGoodGrpc(reply)) ||
-        (enableFilter && replyRegExp.hasMatch(reply.content.message));
+        (enableFilter && replyRegExp.hasMatch(reply.content.message)) ||
+        ReplyKeywords.changes.value.match(reply) == KeywordAction.hide;
   }
 
   static Future<LoadingState<MainListReply>> mainList({
@@ -110,7 +118,8 @@ abstract final class ReplyGrpc {
     Int64? rpid,
     required Mode mode,
     required String? offset,
-    // Int64? cursorNext,
+    bool oldest = false,
+    ReplyPageWindow? window,
   }) async {
     final res = await GrpcReq.request(
       GrpcUrl.mainList,
@@ -118,16 +127,26 @@ abstract final class ReplyGrpc {
         oid: Int64(oid),
         type: Int64(type),
         rpid: rpid,
-        // cursor: CursorReq(
-        //   mode: mode,
-        //   next: cursorNext,
-        // ),
+        cursor: ReplyOrder.start(
+          reverse: oldest,
+          detail: false,
+          offset: offset,
+          locating: rpid != null && rpid != Int64.ZERO,
+        ),
         mode: mode,
         pagination: offset == null ? null : FeedPagination(offset: offset),
       ),
       MainListReply.fromBuffer,
     );
     if (res case Success(:final response)) {
+      if (oldest && response.mode != Mode.MAIN_LIST_HOT) {
+        response.clearUpTop();
+        ReplyOrder.reversePage(
+          items: response.replies,
+          cursor: response.ensureCursor(),
+          pagination: response.ensurePaginationReply(),
+        );
+      }
       // keyword filter
       if (response.hasUpTop()) {
         final topReply = response.upTop;
@@ -149,14 +168,17 @@ abstract final class ReplyGrpc {
       }
 
       if (response.replies.isEmpty && !response.hasUpTop()) {
-        final offset = response.paginationReply.nextOffset;
-        if (offset.isNotEmpty && !response.cursor.isEnd) {
+        final pages = window ?? ReplyPageWindow(offset);
+        final next = response.paginationReply.nextOffset;
+        if (pages.canAdvance(next, end: response.cursor.isEnd)) {
           return mainList(
             type: type,
             oid: oid,
             rpid: rpid,
             mode: mode,
-            offset: offset,
+            offset: next,
+            oldest: oldest,
+            window: pages,
           );
         }
       }
@@ -171,6 +193,7 @@ abstract final class ReplyGrpc {
     required int rpid,
     required Mode mode,
     required String? offset,
+    bool newest = false,
     Map<Int64, ReplyInfo>? removed,
   }) async {
     final res = await GrpcReq.request(
@@ -181,11 +204,26 @@ abstract final class ReplyGrpc {
         root: Int64(root),
         rpid: Int64(rpid),
         scene: DetailListScene.REPLY,
+        cursor: ReplyOrder.start(
+          reverse: newest,
+          detail: true,
+          offset: offset,
+          locating: rpid != 0,
+        ),
         mode: mode,
         pagination: offset == null ? null : FeedPagination(offset: offset),
       ),
       DetailListReply.fromBuffer,
     );
+    if (res case Success(:final response) when newest) {
+      if (response.hasRoot() && response.mode != Mode.MAIN_LIST_HOT) {
+        ReplyOrder.reversePage(
+          items: response.root.replies,
+          cursor: response.ensureCursor(),
+          pagination: response.ensurePaginationReply(),
+        );
+      }
+    }
     return res
       ..dataOrNull?.root.replies.removeWhere(
         removed == null

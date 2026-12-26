@@ -31,6 +31,7 @@ class MainReplyController extends ReplyController<MainListReply>
     type: replyType,
     oid: oid,
     mode: mode,
+    oldest: sortType.value == .oldest,
     offset: nextOffset,
   );
 }

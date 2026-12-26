@@ -1,8 +1,27 @@
 import 'package:PiliPlus/models/horizontal_video_model.dart';
 import 'package:PiliPlus/models/model_video.dart';
+import 'package:PiliPlus/models_new/space/space_archive/item.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 
 class VListItemModel extends HorizontalVideoModel {
+  VListItemModel.fromApp(SpaceArchiveItem item, int mid) {
+    aid = int.tryParse(item.param ?? '');
+    bvid = item.bvid;
+    cid = item.cid;
+    title = item.title;
+    cover = item.cover;
+    duration = item.duration;
+    stat = item.stat;
+    owner = VListOwner.fromJson({'mid': mid, 'author': item.owner.name ?? ''});
+    publishTimeText = item.publishTimeText;
+    badge =
+        item.badges?.firstOrNull?.text ??
+        (item.isCooperation == true ? '合作' : null);
+    isPugv = item.isPugv;
+    if (item.isPgc == true || item.isPugv == true) redirectUrl = item.uri;
+    progress = item.history?.progress;
+  }
+
   VListItemModel.fromJson(Map<String, dynamic> json) {
     cover = json['pic'];
     desc = json['description'];

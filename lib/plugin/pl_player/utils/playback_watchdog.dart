@@ -6,6 +6,7 @@ class PlaybackWatchdog {
   PlaybackWatchdog({
     required this.onRetry,
     required this.onExhausted,
+    this.busy,
     this.timeout = const Duration(seconds: 12),
     this.failureDelay = const Duration(seconds: 2),
     this.maxRetries = 2,
@@ -13,6 +14,7 @@ class PlaybackWatchdog {
 
   final void Function(int attempt) onRetry;
   final void Function() onExhausted;
+  final bool Function()? busy;
   final Duration timeout;
   final Duration failureDelay;
   final int maxRetries;
@@ -73,19 +75,31 @@ class PlaybackWatchdog {
     if (_live && value && ++_bufferStarts == 1 && !_early) _arm();
   }
 
-  void failed() {
+  void failed({bool opening = false}) {
     if (!_active || _early) return;
-    _arm(early: true);
+    _arm(early: true, quick: opening && !_live);
   }
 
-  void _arm({bool early = false}) {
+  void _arm({bool early = false, bool quick = false}) {
     _timer?.cancel();
     final current = _revision;
     final before = _position;
     _early = early;
-    _timer = Timer(early ? failureDelay : timeout, () {
+    // A terminal open error has already waited for the network timeout.
+    // Give validation requests a head start, without another two-second wait.
+    const quickDelay = Duration(milliseconds: 550);
+    final delay = quick && quickDelay < failureDelay
+        ? quickDelay
+        : failureDelay;
+    _timer = Timer(early ? delay : timeout, () {
       if (!_active || current != _revision) return;
       _early = false;
+      // An in-flight open has its own timeout and consumes one retry. Do not
+      // charge it for a second attempt while we wait for the new URL.
+      if (busy?.call() ?? false) {
+        _arm();
+        return;
+      }
       // Live feeds may have no usable media clock. Only a player error
       // or an explicit buffering event is evidence that they have stalled.
       final repeatedBuffering = _bufferStarts >= 3;

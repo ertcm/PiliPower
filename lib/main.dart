@@ -12,6 +12,7 @@ import 'package:PiliPlus/models/common/theme/theme_color_type.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/router/app_pages.dart';
 import 'package:PiliPlus/services/account_service.dart';
+import 'package:PiliPlus/services/alerts/poll.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/services/logger.dart';
 import 'package:PiliPlus/services/service_locator.dart';
@@ -101,8 +102,22 @@ Future<void> _initAppPath() async {
   appSupportDirPath = (await getApplicationSupportDirectory()).path;
 }
 
+@pragma('vm:entry-point')
+Future<void> powerPollMain() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await AlertPoll.run();
+}
+
 void main() async {
   ScaledWidgetsFlutterBinding.ensureInitialized();
+  if (Platform.isAndroid) {
+    LicenseRegistry.addLicense(() async* {
+      yield LicenseEntryWithLineBreaks(
+        const ['ZXing Core'],
+        await rootBundle.loadString('assets/licenses/zxing.txt'),
+      );
+    });
+  }
   MediaKit.ensureInitialized();
   await _initAppPath();
   try {

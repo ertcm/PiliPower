@@ -66,6 +66,7 @@ abstract class BaseVideoWebState<
       body: refreshIndicator(
         onRefresh: controller.onRefresh,
         child: CustomScrollView(
+          controller: controller.scrollController,
           physics: ReloadScrollPhysics(controller: controller),
           slivers: [
             ViewSliverSafeArea.bottom(

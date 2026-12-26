@@ -121,6 +121,18 @@ class MemberVideoCtr
     count = type == .season ? data.item?.length : data.count;
     if (page != 0) {
       if (loadingState.value case Success(:final response)) {
+        if (isVideo && order == .oldest) {
+          final seen = response?.map((e) => e.param).toSet() ?? {};
+          data.item?.removeWhere((e) => e.param != null && !seen.add(e.param));
+          if (data.item.isNullOrEmpty) {
+            if (isLoadPrevious) {
+              hasPrev = false;
+              onlyInnerScroll = false;
+            } else {
+              isEnd = true;
+            }
+          }
+        }
         data.item ??= <SpaceArchiveItem>[];
         if (isLoadPrevious) {
           data.item!.addAll(response!);
@@ -159,20 +171,22 @@ class MemberVideoCtr
         includeCursor: isLocating && page == 0,
       );
 
-  void queryBySort() {
+  void queryBySort(ArchiveOrderTypeApp value) {
+    if (isLoading || value == order) return;
+    order = value;
+    onReload();
+  }
+
+  void toggleDirection() {
     if (isLoading) return;
-    if (isVideo) {
-      setIsLocating(false);
-      order = order == .pubdate ? .click : .pubdate;
-    } else {
-      sort = sort == .desc ? .asc : .desc;
-    }
+    sort = sort == .desc ? .asc : .desc;
     onReload();
   }
 
   Future<void> toViewPlayAll() async {
     final episodicButton = this.episodicButton!;
-    if (episodicButton.text == '继续播放' &&
+    if (order != .oldest &&
+        episodicButton.text == '继续播放' &&
         episodicButton.uri?.isNotEmpty == true) {
       final params = Uri.parse(episodicButton.uri!).queryParameters;
       String? oid = params['oid'];
@@ -213,7 +227,7 @@ class MemberVideoCtr
         if (element.cid == null) {
           continue;
         } else {
-          bool desc = seasonId != null ? false : true;
+          bool desc = seasonId == null && order != .oldest;
           desc =
               (seasonId != null || seriesId != null) &&
                   (isVideo ? order == .click : sort == .asc)

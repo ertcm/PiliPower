@@ -104,6 +104,11 @@ kotlin {
     }
 }
 
+dependencies {
+    // Decode login QR codes locally, including on devices without Google Play.
+    implementation("com.google.zxing:core:3.5.4")
+}
+
 flutter {
     source = "../.."
 }

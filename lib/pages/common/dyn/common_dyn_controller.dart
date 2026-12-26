@@ -43,6 +43,7 @@ abstract class CommonDynController extends ReplyController<MainListReply>
     oid: oid,
     rpid: rootRpId,
     mode: mode,
+    oldest: sortType.value == .oldest,
     offset: nextOffset,
   );
 }

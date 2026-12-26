@@ -55,9 +55,16 @@ List<SettingsModel> get dmSettings => [
   ),
   const SwitchModel(
     title: '合并弹幕',
-    subtitle: '合并一段时间内获取到的相同弹幕',
+    subtitle: '按 15 秒分组，合并同一组内的相同弹幕，保留自己的弹幕',
     leading: Icon(Icons.merge),
     setKey: SettingBoxKey.mergeDanmaku,
+    defaultVal: false,
+  ),
+  const SwitchModel(
+    title: '按发送人数统计合并弹幕',
+    subtitle: '同一人重复发送只计一次，关闭时按条数统计。重新打开视频后生效',
+    leading: Icon(Icons.group_outlined),
+    setKey: SettingBoxKey.mergeDanmakuUsers,
     defaultVal: false,
   ),
 ];

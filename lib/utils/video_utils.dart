@@ -11,6 +11,7 @@ import 'package:PiliPlus/models/video/play/url.dart'
 import 'package:PiliPlus/models_new/live/live_room_play_info/codec.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart'
     show ProgressivePart, progressivePlaylist;
+import 'package:PiliPlus/plugin/pl_player/utils/play_url_deadline.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 
@@ -19,7 +20,19 @@ import 'package:PiliPlus/utils/storage_pref.dart';
   return const (BrowserUa.pc, HttpString.baseUrl);
 }
 
+typedef SelectedStreams = ({
+  VideoItem video,
+  VideoDecodeFormatType codec,
+  String videoUrl,
+  String audioUrl,
+  AudioQuality? audio,
+  List<ProgressivePart> parts,
+});
+
 abstract final class VideoUtils {
+  static DateTime? getPlayUrlDeadline(Iterable<String?> urls) =>
+      PlayUrlDeadline.earliest(urls);
+
   static CDNService cdnService = Pref.defaultCDNService;
   static String? liveCdnUrl = Pref.liveCdnUrl;
   static bool disableAudioCDN = Pref.disableAudioCDN;
@@ -33,6 +46,20 @@ abstract final class VideoUtils {
   static final _mCdnTfRegex = RegExp(
     r'^https?://(?:(?:(?:\d{1,3}\.){3}\d{1,3}|[^/]+\.mcdn\.bilivideo\.(?:com|cn|net))(?:\:\d{1,5})?/v\d/resource)',
   );
+
+  /// The raw backup list may contain only other MCDN addresses with the
+  /// same failing transport. Include the app's normal "备用URL" resolution,
+  /// retaining the two original tracks and the user's primary selection.
+  static Iterable<String> recoveryUrls(Iterable<String> raw) sync* {
+    final urls = raw.where((url) => url.isNotEmpty).toList(growable: false);
+    if (urls.isEmpty) return;
+    try {
+      yield getCdnUrl(urls, defaultCDNService: CDNService.backupUrl);
+    } on FormatException {
+      // A bad mirror must not prevent opening an otherwise valid source.
+    }
+    yield* urls;
+  }
 
   static String getCdnUrl(
     Iterable<String> urls, {
@@ -138,15 +165,7 @@ abstract final class VideoUtils {
 
   /// Resolve every selected address before replacing the current source. A
   /// rejected translation or refresh should leave the old media intact.
-  static ({
-    VideoItem video,
-    VideoDecodeFormatType codec,
-    String videoUrl,
-    String audioUrl,
-    AudioQuality? audio,
-    List<ProgressivePart> parts,
-  })
-  resolveStreams(
+  static SelectedStreams resolveStreams(
     PlayUrlModel model, {
     required int quality,
     required int audioQuality,

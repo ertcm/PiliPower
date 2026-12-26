@@ -612,6 +612,12 @@ abstract final class Api {
   static const getWebKey = '${HttpString.passBaseUrl}/x/passport-login/web/key';
 
   /// cookie转access_key
+  static const qrWebCheck =
+      '${HttpString.passBaseUrl}/x/passport-login/web/qrcode/check';
+  static const qrWebScene =
+      '${HttpString.passBaseUrl}/x/passport-login/web/qrcode/scene';
+  static const qrWebConfirm =
+      '${HttpString.passBaseUrl}/x/passport-login/web/qrcode/confirm';
   static const qrcodeConfirm =
       '${HttpString.passBaseUrl}/x/passport-tv-login/h5/qrcode/confirm';
 

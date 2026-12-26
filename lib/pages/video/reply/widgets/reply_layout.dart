@@ -32,7 +32,9 @@ enum _ReplyType {
   divider,
 }
 
-const _kPadWidth = 360.0;
+// Leave enough space for rich text in genuinely narrow side panels.
+// A 360 logical-pixel phone still has 288 pixels beside the avatar.
+const _kMinIndentedContentWidth = 216.0;
 
 const _kLeftPadding = 12.0;
 const _kTopPadding = 14.0;
@@ -43,7 +45,7 @@ const _kPaddingH = _kLeftPadding + _kRightPadding;
 const _kHeaderBottomSpacing = 10.0;
 const _kHeaderTotalHeight = kReplyAvatarSize + _kHeaderBottomSpacing;
 
-const _kContentLeftPadding = 45.0;
+const _kContentLeftPadding = kReplyUnameDx;
 const _kContentRightPadding = 6.0;
 const _kContentDx = _kLeftPadding + _kContentLeftPadding;
 const _kContentPaddingH = _kContentLeftPadding + _kContentRightPadding;
@@ -152,7 +154,8 @@ class _RenderReplyLayout extends RenderBox
     setOffset(header, const Offset(_kLeftPadding, _kTopPadding));
     dy += _kHeaderTotalHeight;
 
-    final needsPad = pad && maxWidth > _kPadWidth;
+    final needsPad =
+        pad && childWidth - _kContentPaddingH >= _kMinIndentedContentWidth;
     final double contentWidth, contentDx;
     if (needsPad) {
       contentWidth = childWidth - _kContentPaddingH;
@@ -186,19 +189,26 @@ class _RenderReplyLayout extends RenderBox
     final actions = this.actions;
     if (actions != null) {
       final double actionDx;
-      final Size actionsSize;
+      final double actionWidth;
       if (needsPad) {
-        actionsSize = Size(childWidth - _kActionPaddingH, _kActionHeight);
+        actionWidth = childWidth - _kActionPaddingH;
         actionDx = _kActionDx;
       } else {
-        actionsSize = Size(maxWidth - 12.0, _kActionHeight);
+        actionWidth = maxWidth - 12.0;
         actionDx = 4.0;
       }
 
-      actions.layout(BoxConstraints.tight(actionsSize));
+      actions.layout(
+        BoxConstraints(
+          minWidth: actionWidth,
+          maxWidth: actionWidth,
+          minHeight: _kActionHeight,
+        ),
+        parentUsesSize: true,
+      );
       dy += _kActionTopSpacing;
       setOffset(actions, Offset(actionDx, dy));
-      dy += actionsSize.height;
+      dy += actions.size.height;
     }
 
     final replies = this.replies;

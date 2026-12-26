@@ -81,9 +81,42 @@ internal object TvDmTrace {
                 write("PiliPower ${BuildConfig.VERSION_NAME} DM trace v4 $stamp  t=elapsedMs\n" +
                     "device=${Build.MANUFACTURER} ${Build.MODEL} api=${Build.VERSION.SDK_INT} " +
                     "screen=${metrics.widthPixels}x${metrics.heightPixels} hz=$hz lowRam=$lowRam textureGuard=$tvTextureWorkaround\n")
-                notifyUser("弹幕诊断已开启：Download/$name")
+                notifyUser("播放与弹幕诊断已开启：Download/$name")
             } catch (e: Exception) { fail(e) }
         }
+    }
+
+    // Accept only the typed telemetry contract. No native log strings or URLs.
+    private val vodNumbers = setOf("run", "step", "ms", "attempt", "qn", "audioId", "videoBackups",
+        "audioBackups", "status", "index", "port", "headersMs", "firstByteMs", "posMs", "bufferMs",
+        "endReason", "mpvError", "width", "height", "rangeEnd", "redirectStatus", "redirects")
+    private val vodFlags = setOf("audioOnly", "renewed", "buffering")
+    private val vodTags = setOf("event", "track", "server", "result", "reason", "codec", "video", "audio", "hw", "policy")
+    private val vodValues = setOf(
+        "open", "rangeProbe", "candidate", "error", "mpvLog", "textureAdvanced", "clock", "progress",
+        "commandAccepted", "commandFailed", "startFile", "endFile", "fileLoaded", "restart", "audioConfig",
+        "videoConfig", "retry", "exhausted", "audio", "video", "ip", "akamai", "mcdn", "mirror", "upos",
+        "bilivideo", "av1", "avc", "hevc", "aac", "mp3", "flac", "eac3", "none", "software", "unknown",
+        "hardware", "mediacodec", "mediacodec_copy", "range", "whole", "redirect", "http", "invalidRange", "empty",
+        "timeout", "tls", "socket", "skipped", "unavailable", "dns", "decoder", "invalid", "other",
+        "frame", "rejected", "expiry", "manual", "stall", "transport", "refresh", "codecFallback",
+        "auto_safe", "mc_auto_safe", "auto_copy", "auto", "custom", "mountaintoys", "szbdyd"
+    )
+
+    fun vod(args: Map<*, *>) {
+        if (!BuildConfig.TV_DM_TRACE || !running) return
+        val text = StringBuilder("vod")
+        for ((name, value) in args) {
+            if (name !is String) continue
+            val safe = when {
+                name in vodNumbers && value is Number -> value.toLong().toString()
+                name in vodFlags && value is Boolean -> value.toString()
+                name in vodTags && value is String && value in vodValues -> value
+                else -> continue
+            }
+            text.append(' ').append(name).append('=').append(safe)
+        }
+        event(text.toString())
     }
 
     fun segment(args: Map<*, *>) {

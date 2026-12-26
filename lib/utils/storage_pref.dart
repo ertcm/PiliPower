@@ -465,6 +465,9 @@ abstract final class Pref {
   static bool get showVipDanmaku =>
       _setting.get(SettingBoxKey.showVipDanmaku, defaultValue: true);
 
+  static bool get mergeDanmakuUsers =>
+      _setting.get(SettingBoxKey.mergeDanmakuUsers, defaultValue: false);
+
   static bool get mergeDanmaku =>
       _setting.get(SettingBoxKey.mergeDanmaku, defaultValue: false);
 
@@ -724,6 +727,11 @@ abstract final class Pref {
 
   static bool get dynamicsShowAllFollowedUp => _setting.get(
     SettingBoxKey.dynamicsShowAllFollowedUp,
+    defaultValue: false,
+  );
+
+  static bool get dynamicsShowAllFollowedUpUnread => _setting.get(
+    SettingBoxKey.dynamicsShowAllFollowedUpUnread,
     defaultValue: false,
   );
 

@@ -1,16 +1,26 @@
 package com.example.piliplus
 
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager.LayoutParams
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : AudioServiceActivity() {
     private var danmaku: TvDanmaku? = null
     private var media: PowerMedia? = null
+    private var scanChannel: MethodChannel? = null
+    private var scanResult: MethodChannel.Result? = null
+    private var alertChannel: MethodChannel? = null
     private var resumed = false
+    private val resumeAlerts = Runnable {
+        if (resumed && !isFinishing && !isDestroyed) {
+            runCatching { PowerAlerts(applicationContext).catchUp() }
+        }
+    }
 
     // Keep Flutter's normal surface. On raphael, wrapping the whole Activity
     // in a TextureView caused a vendor Vulkan crash when resuming. Only the
@@ -20,9 +30,50 @@ class MainActivity : AudioServiceActivity() {
         super.configureFlutterEngine(flutterEngine)
         danmaku = TvDanmaku(this, flutterEngine)
         media = PowerMedia(flutterEngine)
+        alertChannel = PowerAlerts(applicationContext).bind(this, flutterEngine)
+        scanChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pilipower/scan").also {
+            it.setMethodCallHandler { call, result ->
+                if (call.method != "image" && call.method != "camera") {
+                    result.notImplemented()
+                } else if (scanResult != null) {
+                    result.error("busy", null, null)
+                } else {
+                    scanResult = result
+                    try {
+                        startActivityForResult(Intent(this, LoginScanActivity::class.java)
+                            .putExtra("gallery", call.method == "image"), 27271)
+                    } catch (_: Exception) {
+                        scanResult = null
+                        result.error("camera", null, null)
+                    }
+                }
+            }
+        }
+    }
+
+    @Deprecated("Framework scanner callback")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != 27271) {
+            super.onActivityResult(requestCode, resultCode, data)
+            return
+        }
+        val reply = scanResult ?: return
+        scanResult = null
+        val error = data?.getStringExtra("error")
+        when {
+            resultCode != RESULT_OK -> reply.success(null)
+            error != null -> reply.error(error, null, null)
+            else -> reply.success(data?.getStringExtra("text"))
+        }
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        alertChannel?.setMethodCallHandler(null)
+        alertChannel = null
+        scanChannel?.setMethodCallHandler(null)
+        scanChannel = null
+        scanResult?.success(null)
+        scanResult = null
         danmaku?.close()
         danmaku = null
         media?.close()
@@ -33,12 +84,15 @@ class MainActivity : AudioServiceActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        // Defer background work until after the first frame and unlock.
+        window.decorView.postDelayed(resumeAlerts, 2500L)
         if (BuildConfig.TV_DM_TRACE) TvDmTrace.start(this)
         danmaku?.foreground(true)
     }
 
     override fun onPause() {
         resumed = false
+        window.decorView.removeCallbacks(resumeAlerts)
         danmaku?.foreground(Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode)
         super.onPause()
     }

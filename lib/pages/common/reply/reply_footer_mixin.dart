@@ -13,6 +13,7 @@ mixin ReplyFooterMixin<T extends StatefulWidget, R> on State<T> {
     final fold = controller.foldCard;
     if (fold != null) return _buildFoldItem(fold);
 
+    if (controller.filteredPage && !controller.isEnd) return _continue();
     controller.onLoadMore();
     return _buildFooter(controller.isEnd);
   }
@@ -62,9 +63,18 @@ mixin ReplyFooterMixin<T extends StatefulWidget, R> on State<T> {
     );
   }
 
+  Widget _continue() => Center(
+    child: TextButton(
+      onPressed: controller.onLoadMore,
+      child: const Text('本页没有可显示的评论，继续加载'),
+    ),
+  );
+
   Widget emptyWidget() {
+    if (controller.foldCard case final fold?) return _buildFoldItem(fold);
+    if (controller.filteredPage && !controller.isEnd) return _continue();
     return HttpError(
-      errMsg: '还没有评论',
+      errMsg: controller.count.value > 0 ? '没有可显示的评论' : '还没有评论',
       onReload: controller.onReload,
     );
   }

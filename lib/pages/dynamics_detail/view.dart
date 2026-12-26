@@ -30,6 +30,7 @@ import 'package:PiliPlus/pages/common/dyn/like_list/controller.dart';
 import 'package:PiliPlus/pages/common/dyn/like_list/view.dart';
 import 'package:PiliPlus/pages/common/dyn/repost_list/controller.dart';
 import 'package:PiliPlus/pages/common/dyn/repost_list/view.dart';
+import 'package:PiliPlus/pages/common/reply/sort_menu.dart';
 import 'package:PiliPlus/pages/dynamics/widgets/author_panel.dart';
 import 'package:PiliPlus/pages/dynamics/widgets/dynamic_panel.dart';
 import 'package:PiliPlus/pages/dynamics_create/view.dart';
@@ -614,7 +615,6 @@ class _DynamicDetailPageState extends CommonDynPageMultiState<DynamicDetailPage>
 
   @override
   Widget buildReplyHeader([bool isPortrait = true]) {
-    final secondary = colorScheme.secondary;
     final child = Padding(
       padding: const .fromLTRB(12, 2.5, 6, 2.5),
       child: Obx(
@@ -624,18 +624,7 @@ class _DynamicDetailPageState extends CommonDynPageMultiState<DynamicDetailPage>
             mainAxisAlignment: .spaceBetween,
             children: [
               Text(sortType.desc),
-              TextButton.icon(
-                style: Style.buttonStyle.copyWith(
-                  overlayColor: overlayColor(secondary),
-                  foregroundColor: WidgetStatePropertyAll(secondary),
-                ),
-                onPressed: controller.queryBySort,
-                icon: Icon(Icons.sort, size: 16, color: secondary),
-                label: Text(
-                  sortType.descShort,
-                  style: const TextStyle(fontSize: 13),
-                ),
-              ),
+              ReplySortMenu(controller),
             ],
           );
         },

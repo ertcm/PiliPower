@@ -128,6 +128,12 @@ abstract final class MemberHttp {
     int? seriesId,
     bool? includeCursor,
   }) async {
+    final oldest = order == ArchiveOrderTypeApp.oldest;
+    final direction = oldest
+        ? (sort == ArchiveSortTypeApp.asc
+              ? ArchiveSortTypeApp.desc
+              : ArchiveSortTypeApp.asc)
+        : sort;
     final params = {
       'aid': ?aid,
       'build': 8430300,
@@ -143,8 +149,8 @@ abstract final class MemberHttp {
       'season_id': ?seasonId,
       'series_id': ?seriesId,
       'qn': type == .video ? 80 : 32,
-      'order': ?order?.name,
-      'sort': ?sort?.name,
+      'order': ?order?.apiOrder,
+      'sort': ?direction?.name,
       'include_cursor': ?includeCursor,
       'statistics': Constants.statisticsApp,
       'vmid': mid,
@@ -160,7 +166,9 @@ abstract final class MemberHttp {
       ),
     );
     if (res.data['code'] == 0) {
-      return Success(SpaceArchiveData.fromJson(res.data['data']));
+      final data = SpaceArchiveData.fromJson(res.data['data']);
+      if (oldest) data.alignOldestFirst(anchored: aid != null);
+      return Success(data);
     } else {
       return Error(res.data['message']);
     }
@@ -387,7 +395,11 @@ abstract final class MemberHttp {
     if (res.data['code'] == 0) {
       return Success(SearchArchiveData.fromJson(res.data['data']));
     } else {
-      return Error(errorMsg[res.data['code']] ?? res.data['message']);
+      final code = res.data['code'];
+      return Error(
+        errorMsg[code] ?? res.data['message'],
+        code: code is int ? code : res.statusCode,
+      );
     }
   }
 

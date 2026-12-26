@@ -65,6 +65,7 @@ class PlDanmakuController {
           items,
           filters: _player.filters,
           merge: _player.mergeDanmaku,
+          countUsers: _player.mergeDanmakuUsers,
           self: _loggedIn ? _player.midHash : null,
         );
       },
