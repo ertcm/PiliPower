@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:PiliPlus/common/assets.dart';
 import 'package:PiliPlus/common/constants.dart';
 import 'package:PiliPlus/common/style.dart';
@@ -11,10 +13,12 @@ import 'package:PiliPlus/models/dynamics/result.dart';
 import 'package:PiliPlus/pages/common/publish/publish_route.dart';
 import 'package:PiliPlus/pages/dynamics/widgets/dynamic_panel.dart';
 import 'package:PiliPlus/pages/music/controller.dart';
+import 'package:PiliPlus/pages/save_panel/card_image.dart';
 import 'package:PiliPlus/pages/video/introduction/pgc/controller.dart';
 import 'package:PiliPlus/pages/video/introduction/ugc/controller.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/reply_item_grpc.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
+import 'package:PiliPlus/utils/device_utils.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
@@ -302,52 +306,86 @@ class _SavePanelState extends State<SavePanel>
     return uri;
   }
 
-  Future<void> _onSaveOrSharePic([bool isShare = false]) async {
-    if (!isShare &&
-        PlatformUtils.isMobile &&
-        !await ImageUtils.checkPermissionDependOnSdkInt()) {
-      return;
+  bool _exporting = false;
+
+  bool get _canShareAlbum => Platform.isAndroid && DeviceUtils.sdkInt >= 29;
+  bool get _active => mounted && ModalRoute.of(context)?.isCurrent == true;
+
+  Future<void> _onSaveOrSharePic(CardAction action) async {
+    if (_exporting) return;
+    _exporting = true;
+    var loading = false;
+    var saved = false;
+    void stopLoading() {
+      if (loading) {
+        loading = false;
+        SmartDialog.dismiss(status: SmartStatus.loading);
+      }
     }
-    SmartDialog.showLoading();
+
     try {
-      final boundary =
-          boundaryKey.currentContext!.findRenderObject()
-              as RenderRepaintBoundary;
-      final image = await boundary.toImage(pixelRatio: 3);
-      final byteData = await image.toByteData(format: .png);
-      image.dispose();
-      final pngBytes = byteData!.buffer.asUint8List();
-      final picName =
+      final save = action != CardAction.share;
+      if (save &&
+          PlatformUtils.isMobile &&
+          !await ImageUtils.checkPermissionDependOnSdkInt()) {
+        return;
+      }
+      if (!_active) return;
+      SmartDialog.showLoading(msg: save ? '正在保存' : '正在生成图片');
+      loading = true;
+      await WidgetsBinding.instance.endOfFrame;
+      if (!_active) return;
+      final boundary = boundaryKey.currentContext?.findRenderObject();
+      if (boundary is! RenderRepaintBoundary || !boundary.attached) {
+        throw StateError('Card preview unavailable');
+      }
+      final png = await CardImage.capture(boundary);
+      if (!_active) return;
+      final name =
           "${Constants.appName}_${itemType}_${DateFormatUtils.only0_9.format(DateTime.now())}";
-      if (isShare) {
-        Get.back();
-        SmartDialog.dismiss();
-        SharePlus.instance.share(
+      if (save) {
+        final result = await ImageUtils.saveByteImg(
+          bytes: png,
+          fileName: name,
+          showLoading: false,
+        );
+        loading = false; // ImageUtils dismisses the save indicator.
+        if (result == null || !result.isSuccess || !_active) return;
+        saved = true;
+        if (action == CardAction.saveAndShare) {
+          await CardImage.shareAlbum(result.savedUri);
+        }
+      } else {
+        stopLoading();
+        if (Platform.isAndroid) {
+          await CardImage.sharePng(png);
+          // Keep the preview for retry or "保存并分享" after the chooser closes.
+          return;
+        }
+        final result = await SharePlus.instance.share(
           ShareParams(
-            files: [
-              XFile.fromData(
-                pngBytes,
-                name: picName,
-                mimeType: 'image/png',
-              ),
-            ],
+            files: [XFile.fromData(png, mimeType: 'image/png')],
+            fileNameOverrides: ['$name.png'],
             sharePositionOrigin: await ShareUtils.sharePositionOrigin,
           ),
         );
-      } else {
-        final result = await ImageUtils.saveByteImg(
-          bytes: pngBytes,
-          fileName: picName,
-        );
-        if (result != null) {
-          if (result.isSuccess) {
-            Get.back();
-          }
-        }
+        if (result.status == ShareResultStatus.dismissed) return;
       }
-    } catch (e) {
-      if (kDebugMode) debugPrint('on save/share reply: $e');
-      SmartDialog.dismiss();
+      if (_active) Get.back();
+    } catch (_) {
+      stopLoading();
+      if (_active) {
+        SmartDialog.showToast(
+          saved
+              ? '图片已保存，无法打开分享面板，请从相册分享'
+              : action == CardAction.share
+              ? (_canShareAlbum ? '分享失败，请尝试「保存并分享」' : '分享失败，请保存后从相册分享')
+              : '保存图片失败，请重试',
+        );
+      }
+    } finally {
+      stopLoading();
+      _exporting = false;
     }
   }
 
@@ -578,45 +616,64 @@ class _SavePanelState extends State<SavePanel>
                 right: padding.right,
                 bottom: 25 + padding.bottom,
               ),
-              child: Row(
-                spacing: 40,
-                mainAxisAlignment: .center,
-                children: [
-                  iconButton(
-                    size: 42,
-                    tooltip: '关闭',
-                    icon: const Icon(Icons.clear),
-                    onPressed: Get.back,
-                    bgColor: colorScheme.onInverseSurface,
-                    iconColor: colorScheme.onSurfaceVariant,
+              child: Center(
+                heightFactor: 1,
+                child: FittedBox(
+                  fit: .scaleDown,
+                  child: Row(
+                    mainAxisSize: .min,
+                    spacing: _canShareAlbum ? 12 : 40,
+                    children: [
+                      iconButton(
+                        size: 42,
+                        tooltip: '关闭',
+                        icon: const Icon(Icons.clear),
+                        onPressed: Get.back,
+                        bgColor: colorScheme.onInverseSurface,
+                        iconColor: colorScheme.onSurfaceVariant,
+                      ),
+                      iconButton(
+                        size: 42,
+                        tooltip: showBottom ? '隐藏' : '显示',
+                        context: context,
+                        icon: showBottom
+                            ? const Icon(Icons.visibility_off)
+                            : const Icon(Icons.visibility),
+                        onPressed: () => setState(() {
+                          showBottom = !showBottom;
+                        }),
+                      ),
+                      if (PlatformUtils.isMobile)
+                        iconButton(
+                          size: 42,
+                          tooltip: '分享',
+                          context: context,
+                          icon: const Icon(Icons.share),
+                          onPressed: () => _onSaveOrSharePic(CardAction.share),
+                        ),
+                      iconButton(
+                        size: 42,
+                        tooltip: '保存',
+                        context: context,
+                        icon: const Icon(Icons.save_alt),
+                        onPressed: () => _onSaveOrSharePic(CardAction.save),
+                      ),
+                      if (_canShareAlbum)
+                        Tooltip(
+                          message: '先存入相册，再分享给微信等应用',
+                          child: FilledButton.tonal(
+                            onPressed: () =>
+                                _onSaveOrSharePic(CardAction.saveAndShare),
+                            style: FilledButton.styleFrom(
+                              padding: const .symmetric(horizontal: 14),
+                              minimumSize: const Size(0, 42),
+                            ),
+                            child: const Text('保存并分享'),
+                          ),
+                        ),
+                    ],
                   ),
-                  iconButton(
-                    size: 42,
-                    tooltip: showBottom ? '隐藏' : '显示',
-                    context: context,
-                    icon: showBottom
-                        ? const Icon(Icons.visibility_off)
-                        : const Icon(Icons.visibility),
-                    onPressed: () => setState(() {
-                      showBottom = !showBottom;
-                    }),
-                  ),
-                  if (PlatformUtils.isMobile)
-                    iconButton(
-                      size: 42,
-                      tooltip: '分享',
-                      context: context,
-                      icon: const Icon(Icons.share),
-                      onPressed: () => _onSaveOrSharePic(true),
-                    ),
-                  iconButton(
-                    size: 42,
-                    tooltip: '保存',
-                    context: context,
-                    icon: const Icon(Icons.save_alt),
-                    onPressed: _onSaveOrSharePic,
-                  ),
-                ],
+                ),
               ),
             ),
           ),

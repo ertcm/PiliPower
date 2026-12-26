@@ -2,6 +2,11 @@
     package="com.example.piliplus">
 
     <queries>
+        <!-- Resolve only image share destinations when extending the chosen URI grant. -->
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="image/png" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.BROWSABLE" />
@@ -50,6 +55,19 @@
             android:name=".PowerAlertJob"
             android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <provider
+            android:name=".CardImageProvider"
+            android:authorities="${applicationId}.cards"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/card_share_paths" />
+        </provider>
+        <receiver
+            android:name=".CardShareChosen"
+            android:exported="false" />
 
         <activity
             android:name=".LoginScanActivity"

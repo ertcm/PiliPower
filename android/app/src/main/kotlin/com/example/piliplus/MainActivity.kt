@@ -12,6 +12,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : AudioServiceActivity() {
     private var danmaku: TvDanmaku? = null
     private var media: PowerMedia? = null
+    private var cardShare: PowerCardShare? = null
     private var scanChannel: MethodChannel? = null
     private var scanResult: MethodChannel.Result? = null
     private var alertChannel: MethodChannel? = null
@@ -30,6 +31,7 @@ class MainActivity : AudioServiceActivity() {
         super.configureFlutterEngine(flutterEngine)
         danmaku = TvDanmaku(this, flutterEngine)
         media = PowerMedia(flutterEngine)
+        cardShare = PowerCardShare(this, flutterEngine)
         alertChannel = PowerAlerts(applicationContext).bind(this, flutterEngine)
         scanChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pilipower/scan").also {
             it.setMethodCallHandler { call, result ->
@@ -76,6 +78,8 @@ class MainActivity : AudioServiceActivity() {
         scanResult = null
         danmaku?.close()
         danmaku = null
+        cardShare?.close()
+        cardShare = null
         media?.close()
         media = null
         super.cleanUpFlutterEngine(flutterEngine)

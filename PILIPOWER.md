@@ -1,6 +1,6 @@
 # PiliPower 手机版
 
-PiliPower 2.2.6 基于 [PiliPlus 手机版 8800b6e05](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/8800b6e05)。它保留手机端的触屏操作、MPV 播放器、账号体系和视频详情页，移植了 [PiliPlus TV 的部分共享修复](https://github.com/ertcm/PiliPlus/tree/android-tv)，针对手机播放生命周期单独处理。原项目许可见 [GPL v3](LICENSE)。本地维护的弹幕渲染器及来源见 [canvas_danmaku](third_party/canvas_danmaku/README.md)。
+PiliPower 2.2.7 基于 [PiliPlus 手机版 8800b6e05](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/8800b6e05)。它保留手机端的触屏操作、MPV 播放器、账号体系和视频详情页，移植了 [PiliPlus TV 的部分共享修复](https://github.com/ertcm/PiliPlus/tree/android-tv)，针对手机播放生命周期单独处理。原项目许可见 [GPL v3](LICENSE)。本地维护的弹幕渲染器及来源见 [canvas_danmaku](third_party/canvas_danmaku/README.md)。
 
 ## 安装与迁移
 
@@ -8,6 +8,14 @@ PiliPower 2.2.6 基于 [PiliPlus 手机版 8800b6e05](https://github.com/bggRGjQ
 - 首次启动使用独立数据目录。可在“关于”页导入上游设置。普通备份省略账号凭据。完整备份包含可用于登录的明文数据，请勿分享或上传。WebDAV 连接信息和本机设备标识保留在各自设备上。
 - 项目地址和正式更新源为 [ertcm/PiliPower](https://github.com/ertcm/PiliPower)。
 - 原生类命名空间和 Dart 包名保留原值，供 JNI 绑定和现有导入路径使用。后续覆盖安装须使用同一签名。
+
+## 图片分享与排查
+
+长按评论，选「保存评论」，在预览页点分享图标。普通分享不写入相册，返回预览后可换一个应用重试。每张临时图片单独保存，生成后最多可重新打开 10 分钟。已经发送或保存的副本不受此限制。
+
+Android 10 及以上也可点「保存并分享」，将图片保留在系统相册，随后直接打开分享面板。若接收应用无法读取临时图片，可从相册再次选择已保存的图片。
+
+若微信提示「获取资源失败」且手机使用了隐藏应用列表（HMA），请检查微信对应的隐藏规则，允许正在使用的微信实例看到 PiliPower（`com.pilipower.app`）。仅放行原版 PiliPlus 不会同时放行 PiliPower。无需关闭全部隐藏规则。
 
 ## WebDAV 恢复
 
