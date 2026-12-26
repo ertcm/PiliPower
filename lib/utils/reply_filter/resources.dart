@@ -13,6 +13,8 @@ import 'package:crypto/crypto.dart';
 /// A cookie-free, bounded client for public assets only. No app request
 /// interceptors, user token, installation identifier or unverified redirect.
 class PublicTransfer {
+  PublicTransfer({this.wifiProbe = onWifi});
+  final Future<bool> Function() wifiProbe;
   HttpClient? _client;
   bool _cancelled = false;
   bool wifiLost = false;
@@ -45,6 +47,24 @@ class PublicTransfer {
     }
   }
 
+  void _stopOnMobile() {
+    if (cancelled) return;
+    wifiLost = true;
+    cancel();
+  }
+
+  /// Android may report the old Wi-Fi network for a few hundred milliseconds
+  /// after its sockets break. Never open a mirror immediately on that signal.
+  Future<bool> confirmWifi({bool afterFailure = false}) async {
+    if (cancelled) return false;
+    if (afterFailure) {
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      if (cancelled) return false;
+    }
+    if (!await wifiProbe()) _stopOnMobile();
+    return !cancelled;
+  }
+
   Future<Uint8List> fetch(
     Uri url, {
     required int limit,
@@ -65,23 +85,27 @@ class PublicTransfer {
       ..userAgent = 'PiliPower/2.3.0';
     final deadline = Timer(timeout, () => client.close(force: true));
     StreamSubscription<List<ConnectivityResult>>? network;
-    void stopOnMobile() {
-      wifiLost = true;
-      cancel();
-    }
-
     try {
       if (wifiOnly) {
         network = Connectivity().onConnectivityChanged.listen(
           (links) {
-            if (!_allowed(links)) stopOnMobile();
+            if (!_allowed(links)) _stopOnMobile();
           },
-          onError: (Object _) => stopOnMobile(),
+          onError: (Object _) => _stopOnMobile(),
         );
-        if (!await onWifi()) stopOnMobile();
-        if (cancelled) throw const FormatException('已停止下载');
+        if (!await confirmWifi()) throw const FormatException('已停止下载');
       }
       final request = await client.getUrl(url);
+      // Recheck after DNS/TLS, before asking the server for the actual file.
+      if (wifiOnly) {
+        // An explicit cancellation can close this socket while waiting for the
+        // platform connectivity result, before close() attaches its listener.
+        request.done.ignore();
+        if (!await confirmWifi()) {
+          request.abort();
+          throw const FormatException('已停止下载');
+        }
+      }
       request.followRedirects = false;
       final response = await request.close().timeout(
         const Duration(seconds: 18),

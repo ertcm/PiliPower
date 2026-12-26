@@ -207,7 +207,8 @@ class _InsightState extends State<_Insight> {
                       Text(
                         [
                           result.source.label,
-                          ?result.action?.label,
+                          if (result.source != .temporary)
+                            ?result.action?.label,
                         ].join(' · '),
                         style: theme.textTheme.titleMedium,
                       ),

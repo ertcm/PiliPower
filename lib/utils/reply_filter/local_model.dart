@@ -95,6 +95,12 @@ class ReplyLocalModel extends ChangeNotifier {
     final failures = <String>[];
     for (final useMirror in [mirror, if (fallback) !mirror]) {
       if (transfer.cancelled) break;
+      if (wifiOnly && failures.isNotEmpty) {
+        status = '正在复查 Wi-Fi 或有线网络';
+        progress = null;
+        notifyListeners();
+        if (!await transfer.confirmWifi(afterFailure: true)) break;
+      }
       final source = useMirror ? 'jsDelivr' : 'GitHub';
       progress = 0;
       status = failures.isEmpty ? '正在从 $source 下载' : '正在换到 $source 重试';

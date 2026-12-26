@@ -11,6 +11,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart';
 
 class _Transport extends PublicTransfer {
+  _Transport({super.wifiProbe = _connected});
+  static Future<bool> _connected() => Future.value(true);
   final calls = <Uri>[];
   final policies = <bool>[];
   final deadlines = <Duration>[];
@@ -76,6 +78,41 @@ void main() {
       expect(model.installed, isFalse);
     },
   );
+  test(
+    'delayed mobility notification blocks the mirror after a socket failure',
+    () async {
+      final elapsed = Stopwatch()..start();
+      transport = _Transport(
+        wifiProbe: () => Future.value(elapsed.elapsedMilliseconds < 300),
+      )..fetchNext = () => Future.error(const SocketException('lost route'));
+      await model.download(wifiOnly: true);
+      expect(transport.calls, hasLength(1));
+      expect(transport.wifiLost, isTrue);
+      expect(model.error, contains('Wi-Fi'));
+    },
+  );
+
+  test(
+    'cancel before checking the mirror stays a manual cancellation',
+    () async {
+      final waiting = Completer<void>();
+      model.addListener(() {
+        if (!waiting.isCompleted && model.status?.contains('复查') == true) {
+          waiting.complete();
+        }
+      });
+      transport.fetchNext = () =>
+          Future.error(const SocketException('lost route'));
+      final request = model.download(wifiOnly: true);
+      await waiting.future;
+      model.cancel();
+      await request;
+      expect(transport.calls, hasLength(1));
+      expect(model.error, contains('已取消'));
+      expect(transport.wifiLost, isFalse);
+    },
+  );
+
   test('user cancellation stops all further download attempts', () async {
     final c = Completer<Uint8List>();
     final started = Completer<void>();

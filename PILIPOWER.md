@@ -11,7 +11,7 @@ PiliPower 2.3.0 基于 [PiliPlus 手机版 8800b6e05](https://github.com/bggRGjQ
 
 ## AI 评论过滤
 
-打开「设置 → 评论设置 → AI 评论过滤」。首次安装和从旧版升级都默认关闭。第一次试用建议开启后选「仅标记」，先看看常看的评论区里哪些会被标出。选择「试一条评论」可以直接试算，过滤关闭时也能试算。样例不会发布或计入记忆。
+打开「设置 → 评论设置 → AI 评论过滤」。首次安装和从旧版升级都默认关闭。第一次试用建议开启后选「仅标记」，先看看常看的评论区里哪些会被标出。即使过滤关闭，也能点「试一条评论」在本机试算。样例不会发布或计入记忆。
 
 | 方式 | 使用场景 |
 | --- | --- |
@@ -29,7 +29,7 @@ PiliPower 2.3.0 基于 [PiliPlus 手机版 8800b6e05](https://github.com/bggRGjQ
 
 **模型、名单与网络**
 
-1. Android 用户可在「本地 AI 模型」下载约 7.2 MiB 的 [v4 压缩包](https://raw.githubusercontent.com/Tomorisuki2333/BlockerBiliAI/db07bbbdcb2aa3d2c5d9028208ed3976ab760ac8/app/src/main/assets/builtin_yubagu_onnx_v4.zip)。可选 GitHub、jsDelivr 或导入原始 ZIP。下载可取消，失败时默认换源一次，可关闭。默认只允许 Wi-Fi 或有线网络，中断时保留原有模型。程序校验 SHA-256，并在本机跑一组正反样例，成功后才替换已有文件。推理引擎随 APK 签名安装，无需单独安装模块。可以随时测试或删除模型。
+1. Android 用户可在「本地 AI 模型」下载约 7.2 MiB 的 [v4 压缩包](https://raw.githubusercontent.com/Tomorisuki2333/BlockerBiliAI/db07bbbdcb2aa3d2c5d9028208ed3976ab760ac8/app/src/main/assets/builtin_yubagu_onnx_v4.zip)。可选 GitHub、jsDelivr 或导入原始 ZIP。下载可取消，失败时默认换源一次，可关闭。默认只允许 Wi-Fi 或有线网络。换源前会再次检查联网方式，中断时保留原有模型。程序校验 SHA-256，并在本机跑一组正反样例，成功后才替换已有文件。推理引擎随 APK 签名安装，无需单独安装模块。可以随时测试或删除模型。
 2. 「共享名单」默认关闭。开启后可点「立即更新」，或选择浏览评论时自动更新。只读取[公开的 UID 文本](https://github.com/Tomorisuki2333/BlockerBiliAI/blob/main/shared/uids.txt)，下载失败时保留上次结果。可为名单设置例外并清空本地副本。默认只允许通过 Wi-Fi 或有线网络下载模型、更新名单。
 3. 过滤不会上传评论、账号凭据、手动标记或头像样本，不调用云端推理，不执行 B 站拉黑或举报。普通设置备份及 WebDAV 同步会包含开关、阈值、自定义词库、手动 UID 名单和头像特征。公开备份前请先检查这些内容。模型文件、共享名单内容、本机推断记录及统计不随设置备份同步。
 
