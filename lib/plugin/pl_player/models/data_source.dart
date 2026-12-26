@@ -1,0 +1,119 @@
+import 'dart:convert' show utf8;
+
+import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
+import 'package:PiliPlus/utils/path_utils.dart';
+import 'package:path/path.dart' as path;
+
+typedef ProgressivePart = ({String url, int durationMs});
+
+/// mpv reads the escaped field length in UTF-8 bytes, not Dart code units.
+String progressivePlaylist(List<ProgressivePart> parts) {
+  final buffer = StringBuffer('edl://!no_chapters;');
+  for (final part in parts) {
+    buffer.write('%${utf8.encode(part.url).length}%${part.url}');
+    if (part.durationMs > 0) buffer.write(',length=${part.durationMs / 1000}');
+    buffer.write(';');
+  }
+  return buffer.toString();
+}
+
+sealed class DataSource {
+  final String videoSource;
+  final String? audioSource;
+
+  DataSource({
+    required this.videoSource,
+    required this.audioSource,
+  });
+
+  String mpvInput({required bool audioOnly, int attempt = 0}) {
+    var video = videoSource;
+    var audio = audioSource;
+    if (this case final NetworkSource network when attempt > 0) {
+      video =
+          network.videoBackups.elementAtOrNull(attempt - 1) ??
+          network.videoBackups.lastOrNull ??
+          video;
+      audio =
+          network.audioBackups.elementAtOrNull(attempt - 1) ??
+          network.audioBackups.lastOrNull ??
+          audio;
+    }
+    if (audio == null || audio.isEmpty) return video;
+    if (audioOnly) return audio;
+    return 'edl://!no_chapters;'
+        '%${utf8.encode(video).length}%$video;'
+        '!new_stream;!no_chapters;'
+        '%${utf8.encode(audio).length}%$audio';
+  }
+}
+
+class NetworkSource extends DataSource {
+  final List<String> videoBackups;
+  final List<String> audioBackups;
+
+  NetworkSource({
+    required super.videoSource,
+    required super.audioSource,
+    Iterable<String> videoCandidates = const [],
+    Iterable<String> audioCandidates = const [],
+  }) : videoBackups = _alternates(videoSource, videoCandidates),
+       audioBackups = _alternates(audioSource, audioCandidates);
+
+  static List<String> _alternates(
+    String? selected,
+    Iterable<String> candidates,
+  ) {
+    if (selected == null || selected.isEmpty) return const [];
+    return candidates
+        .where((url) => url.isNotEmpty && url != selected)
+        .toSet()
+        .take(2)
+        .toList(growable: false);
+  }
+}
+
+class FileSource extends DataSource {
+  final String dir;
+  final bool isMp4;
+  final List<ProgressivePart> parts;
+
+  static FileSource fromEntry(BiliDownloadEntryInfo entry) {
+    final dir = entry.entryDirPath;
+    final typeTag = entry.typeTag!;
+    final isMp4 = entry.mediaType == 1;
+    final parts = <ProgressivePart>[
+      if (isMp4 && entry.progressiveDurations.length > 1)
+        for (final (i, duration) in entry.progressiveDurations.indexed)
+          (
+            url: Uri.file(path.join(dir, typeTag, '$i.mp4')).toString(),
+            durationMs: duration,
+          ),
+    ];
+    final videoSource = parts.isEmpty
+        ? path.join(
+            dir,
+            typeTag,
+            isMp4 ? PathUtils.videoNameType1 : PathUtils.videoNameType2,
+          )
+        : progressivePlaylist(parts);
+    final audioSource = entry.audioOnly || isMp4 || !entry.hasDashAudio
+        ? null
+        : path.join(dir, typeTag, PathUtils.audioNameType2);
+    return ._(
+      dir: dir,
+      isMp4: isMp4,
+      parts: parts,
+      videoSource: videoSource,
+      audioSource: audioSource,
+    );
+  }
+
+  FileSource._({
+    required this.dir,
+    required this.isMp4,
+    required this.parts,
+    required super.videoSource,
+    required super.audioSource,
+  });
+}

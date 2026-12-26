@@ -1,0 +1,107 @@
+import 'dart:math' show min;
+import 'dart:ui' as ui;
+
+import 'package:canvas_danmaku/base_danmaku_painter.dart';
+import 'package:canvas_danmaku/models/danmaku_content_item.dart';
+import 'package:canvas_danmaku/models/danmaku_item.dart';
+import 'package:canvas_danmaku/utils/utils.dart';
+import 'package:flutter/animation.dart' show Tween, ConstantTween;
+import 'package:flutter/rendering.dart' show Canvas, Size, Paint;
+
+final class SpecialDanmakuPainter extends BaseDanmakuPainter {
+  List<DanmakuItem> danmakuItems;
+
+  SpecialDanmakuPainter({
+    required super.length,
+    required this.danmakuItems,
+    required super.fontSize,
+    required super.fontWeight,
+    required super.strokeWidth,
+    required super.running,
+    required super.tick,
+    super.viewport,
+    super.clock,
+    super.opacity,
+  });
+
+  static final _paint = Paint();
+
+  void paintDanmaku(ui.Canvas canvas, ui.Size size, DanmakuItem item) {
+    final elapsed = tick - (item.drawTick ??= tick);
+    final content = item.content as SpecialDanmakuContentItem;
+    if (0 <= elapsed && elapsed < content.duration) {
+      _paintSpecialDanmaku(canvas, item, content, size, elapsed);
+    } else {
+      item.expired = true;
+    }
+  }
+
+  @pragma("vm:prefer-inline")
+  void _paintSpecialDanmaku(
+    Canvas canvas,
+    DanmakuItem dm,
+    SpecialDanmakuContentItem item,
+    Size size,
+    int elapsed,
+  ) {
+    // 透明度动画
+    final color = item.alphaTween == null
+        ? item.color
+        : item.color.withValues(
+            alpha: item.alphaTween!.transform(elapsed / item.duration),
+          );
+
+    // 位移动画
+    double dx, dy;
+    if (elapsed > item.translationStartDelay) {
+      late final translateProgress = item.translationDuration <= 0
+          ? 1.0
+          : item.easingType.transform(
+              min(
+                1.0,
+                (elapsed - item.translationStartDelay) /
+                    item.translationDuration,
+              ),
+            );
+
+      double getOffset(Tween<double> tween) => tween is ConstantTween
+          ? tween.begin!
+          : tween.transform(translateProgress);
+
+      dx = getOffset(item.translateXTween) * size.width;
+      dy = getOffset(item.translateYTween) * size.height;
+    } else {
+      dx = item.translateXTween.begin! * size.width;
+      dy = item.translateYTween.begin! * size.height;
+    }
+    // Font/stroke or display scale changes invalidate the old rectangle too.
+    final image = dm.image ??= DmUtils.recordSpecialDanmakuImg(
+      content: item,
+      fontWeight: fontWeight,
+      strokeWidth: strokeWidth,
+    );
+    dx += item.rect.left;
+    dy += item.rect.top;
+
+    BaseDanmakuPainter.paintImage(
+      canvas,
+      image,
+      dx,
+      dy,
+      item.rect.width,
+      item.rect.height,
+      _paint
+        ..color = opacity == 1
+            ? color
+            : color.withValues(alpha: color.a * opacity),
+      viewport,
+    );
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final item in danmakuItems) {
+      if (!item.expired) paintDanmaku(canvas, size, item);
+    }
+  }
+}
