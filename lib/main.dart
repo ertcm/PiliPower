@@ -110,8 +110,18 @@ Future<void> powerPollMain() async {
 
 void main() async {
   ScaledWidgetsFlutterBinding.ensureInitialized();
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks(
+      const ['PiliPower 评论过滤', '屏蔽鱼八股', 'B站鱼灾抑制器', 'bili-ai-comment-filter'],
+      await rootBundle.loadString('assets/licenses/reply_filter.txt'),
+    );
+  });
   if (Platform.isAndroid) {
     LicenseRegistry.addLicense(() async* {
+      yield LicenseEntryWithLineBreaks(
+        const ['ONNX Runtime Android'],
+        await rootBundle.loadString('assets/licenses/onnxruntime.txt'),
+      );
       yield LicenseEntryWithLineBreaks(
         const ['ZXing Core'],
         await rootBundle.loadString('assets/licenses/zxing.txt'),

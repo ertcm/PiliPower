@@ -1,6 +1,6 @@
 # PiliPower 手机版
 
-PiliPower 2.2.7 基于 [PiliPlus 手机版 8800b6e05](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/8800b6e05)。它保留手机端的触屏操作、MPV 播放器、账号体系和视频详情页，移植了 [PiliPlus TV 的部分共享修复](https://github.com/ertcm/PiliPlus/tree/android-tv)，针对手机播放生命周期单独处理。原项目许可见 [GPL v3](LICENSE)。本地维护的弹幕渲染器及来源见 [canvas_danmaku](third_party/canvas_danmaku/README.md)。
+PiliPower 2.3.0 基于 [PiliPlus 手机版 8800b6e05](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/8800b6e05)。它保留手机端的触屏操作、MPV 播放器、账号体系和视频详情页，移植了 [PiliPlus TV 的部分共享修复](https://github.com/ertcm/PiliPlus/tree/android-tv)，针对手机播放生命周期单独处理。原项目许可见 [GPL v3](LICENSE)。本地维护的弹幕渲染器及来源见 [canvas_danmaku](third_party/canvas_danmaku/README.md)。
 
 ## 安装与迁移
 
@@ -8,6 +8,39 @@ PiliPower 2.2.7 基于 [PiliPlus 手机版 8800b6e05](https://github.com/bggRGjQ
 - 首次启动使用独立数据目录。可在“关于”页导入上游设置。普通备份省略账号凭据。完整备份包含可用于登录的明文数据，请勿分享或上传。WebDAV 连接信息和本机设备标识保留在各自设备上。
 - 项目地址和正式更新源为 [ertcm/PiliPower](https://github.com/ertcm/PiliPower)。
 - 原生类命名空间和 Dart 包名保留原值，供 JNI 绑定和现有导入路径使用。后续覆盖安装须使用同一签名。
+
+## AI 评论过滤
+
+打开「设置 → 评论设置 → AI 评论过滤」。首次安装和从旧版升级都默认关闭。第一次试用建议开启后选「仅标记」，先看看常看的评论区里哪些会被标出。选择「试一条评论」可以直接试算，过滤关闭时也能试算。样例不会发布或计入记忆。
+
+| 方式 | 使用场景 |
+| --- | --- |
+| 纯规则 | 不需要模型。按昵称、正文、鱼系人设、模板组合、等级和首尾 @ 等特征评分。 |
+| 智能混合 | 默认方式。规则先筛选，本地模型复核可疑评论。单靠模型高分最多标记。未安装模型或推理失败时规则照常运行。 |
+| 纯 AI | 用本地模型判断长度足够的正文。未安装模型时暂停正文识别。手动名单、保护项、共享名单、平台标签和严格 @ 仍按开关处理。 |
+
+**怎样调得更准**
+
+- 分数表示特征匹配程度，无法证明谁是机器人。规则分达到 50 分开始提示，达到所设阈值才按选择的方式处理。智能混合可根据模型反证降低处理强度。发言里出现「鱼」字、提到别人的昵称、低等级或蓝色头像，单项都不会自动隐藏。
+- 「识别规则」可调规则与模型阈值、鱼灾组合项数、长文长度、等级、降权和保护选项。智能 @ 使用长评论首尾提及作为信号。还可单独过滤纯 @ 或提到昵称特征词的评论。严格 @ 会直接处理正文中的提及。这两项默认关闭，排除回复前缀、邮箱和带引号的引用。仅在评论接口明确返回 AI 标签时识别官方总结。接口缺少作者签名时不请求额外的个人资料。
+- 「楼中楼」默认逐条判断。折叠或隐藏主评论仍会保留正常子回复预览。整楼处理只依据已加载的预览，不改变服务器条数。由子回复触发时，点提示旁的详情按钮可直接纠正该子回复作者的标记。保存评论卡片时不叠加判定标签。
+- 点标记或长按评论选择「AI 评论过滤」可查看理由、撤销手动标记、将误判账号加入真人名单。只想收起一条评论可点「仅本次折叠这条评论」，关闭过滤或重启应用后恢复。真人名单优先于自动判断。已有正则、黑名单、关键词屏蔽独立生效。手动 AI 名单按完整 UID 匹配，与原有的部分文字匹配不同。
+- 可选头像识别只在已有其他线索时读取 B 站图床的小图。手动采集只在样本库中保存图像特征。短期账号记忆只记录强特征命中，单靠记忆最多标记，超时自动失效。「过滤统计」中可以逐条移除或一次清除短期记忆、重置统计和释放缓存。长评论的规则匹配和模型推理都在后台进行，滑出屏幕或更改设置后会忽略失效结果。
+
+**模型、名单与网络**
+
+1. Android 用户可在「本地 AI 模型」下载约 7.2 MiB 的 [v4 压缩包](https://raw.githubusercontent.com/Tomorisuki2333/BlockerBiliAI/db07bbbdcb2aa3d2c5d9028208ed3976ab760ac8/app/src/main/assets/builtin_yubagu_onnx_v4.zip)。可选 GitHub、jsDelivr 或导入原始 ZIP。下载可取消，失败时默认换源一次，可关闭。默认只允许 Wi-Fi 或有线网络，中断时保留原有模型。程序校验 SHA-256，并在本机跑一组正反样例，成功后才替换已有文件。推理引擎随 APK 签名安装，无需单独安装模块。可以随时测试或删除模型。
+2. 「共享名单」默认关闭。开启后可点「立即更新」，或选择浏览评论时自动更新。只读取[公开的 UID 文本](https://github.com/Tomorisuki2333/BlockerBiliAI/blob/main/shared/uids.txt)，下载失败时保留上次结果。可为名单设置例外并清空本地副本。默认只允许通过 Wi-Fi 或有线网络下载模型、更新名单。
+3. 过滤不会上传评论、账号凭据、手动标记或头像样本，不调用云端推理，不执行 B 站拉黑或举报。普通设置备份及 WebDAV 同步会包含开关、阈值、自定义词库、手动 UID 名单和头像特征。公开备份前请先检查这些内容。模型文件、共享名单内容、本机推断记录及统计不随设置备份同步。
+
+## 评论过滤来源与许可
+
+感谢以下开源项目和维护者。PiliPower 按 Flutter 评论组件与 Android 后台任务机制重新集成，保留项目 GPL v3 许可及各组件的版权声明。
+
+- [屏蔽鱼八股](https://github.com/Tomorisuki2333/BlockerBiliAI/tree/db07bbbdcb2aa3d2c5d9028208ed3976ab760ac8) 提供可选 MiniRBT v4 模型及公开名单。参考 [Tomorisuki2333 的 PiliPlus 适配](https://github.com/Tomorisuki2333/PiliPlus/commit/66bda9d56c74af883e78b9cbfc1d83f9f0a1e025) 修改句式评分、分词和 Android 推理。
+- [QingMu 的 B站鱼灾抑制器](https://greasyfork.org/zh-CN/scripts/601170) 提供组合特征、头像颜色与图像指纹匹配的实现思路。
+- [Mrgaols 的 bili-ai-comment-filter](https://github.com/Mrgaols/bili-ai-comment-filter/tree/a4eea1c3801ad1a60d8ca9f8050556bd33849932) 提供鱼系昵称、正文规则、误判保护和手动名单设计。参考 [viko-max 的同名项目](https://github.com/viko-max/bili-ai-comment-filter/tree/ee5808dac935028e6886279cd531c572929a0e2a) 的保守复核策略。
+- [ONNX Runtime Android 1.23.2](https://github.com/microsoft/onnxruntime/tree/v1.23.2) 作为 Maven 依赖打包。许可和变更说明见 [reply_filter.txt](assets/licenses/reply_filter.txt) 及 [onnxruntime.txt](assets/licenses/onnxruntime.txt)。
 
 ## 图片分享与排查
 

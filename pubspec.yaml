@@ -17,7 +17,7 @@ publish_to: "none" # Remove this line if you wish to publish to pub.dev
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
 # update when release
-version: 2.2.7+5717
+version: 2.3.0+5718
 
 environment:
   sdk: ">=3.14.0"
@@ -272,6 +272,9 @@ flutter:
     - path: assets/images/live/
     - path: assets/images/paycoins/
     - path: assets/shaders/
+    - path: assets/licenses/reply_filter.txt
+    - path: assets/licenses/onnxruntime.txt
+      platforms: [android]
     - path: assets/licenses/zxing.txt
       platforms: [android]
 

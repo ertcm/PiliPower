@@ -5,9 +5,11 @@ import 'package:PiliPlus/grpc/reply.dart';
 import 'package:PiliPlus/models/common/reply/keyword_rules.dart';
 import 'package:PiliPlus/models/common/reply/reply_sort_type.dart';
 import 'package:PiliPlus/pages/setting/models/model.dart';
+import 'package:PiliPlus/pages/setting/pages/reply_filter.dart';
 import 'package:PiliPlus/pages/setting/pages/reply_keywords.dart';
 import 'package:PiliPlus/pages/setting/widgets/slider_dialog.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/reply_item_grpc.dart';
+import 'package:PiliPlus/utils/reply_filter/controller.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -89,6 +91,20 @@ List<SettingsModel> get replySettings => [
     leading: Icon(Icons.summarize),
     setKey: SettingBoxKey.filterIntro,
     defaultVal: false,
+  ),
+  NormalModel(
+    title: 'AI 评论过滤',
+    leading: const Icon(Icons.auto_awesome_outlined),
+    getSubtitle: () {
+      final o = ReplyFilters.instance.options;
+      return o.enabled
+          ? '${o.mode.label} · ${o.action.label}'
+          : '未启用 · 鱼灾识别、模板评论和本地模型';
+    },
+    onTap: (context, update) async {
+      await ReplyFilterPage.open(context);
+      if (context.mounted) update();
+    },
   ),
   NormalModel(
     title: '评论关键词屏蔽',

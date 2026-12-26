@@ -3,6 +3,7 @@ import 'package:PiliPlus/common/widgets/view_safe_area.dart';
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
     show FoldCard;
 import 'package:PiliPlus/pages/common/reply/fold/reply_fold_mixin.dart';
+import 'package:PiliPlus/utils/reply_filter/controller.dart';
 import 'package:material_ui/material_ui.dart';
 
 mixin ReplyFooterMixin<T extends StatefulWidget, R> on State<T> {
@@ -14,6 +15,17 @@ mixin ReplyFooterMixin<T extends StatefulWidget, R> on State<T> {
     if (fold != null) return _buildFoldItem(fold);
 
     if (controller.filteredPage && !controller.isEnd) return _continue();
+    if (!controller.isEnd &&
+        ReplyFilters.instance.pauseAutoLoad(
+          controller.loadingState.value.dataOrNull,
+        )) {
+      return Center(
+        child: TextButton(
+          onPressed: controller.onLoadMore,
+          child: const Text('最近的评论已被过滤，继续加载'),
+        ),
+      );
+    }
     controller.onLoadMore();
     return _buildFooter(controller.isEnd);
   }

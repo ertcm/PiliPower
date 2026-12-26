@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager.LayoutParams
+import com.example.piliplus.yubagu.ReplyInference
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -12,6 +13,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : AudioServiceActivity() {
     private var danmaku: TvDanmaku? = null
     private var media: PowerMedia? = null
+    private var replyInference: ReplyInference? = null
     private var cardShare: PowerCardShare? = null
     private var scanChannel: MethodChannel? = null
     private var scanResult: MethodChannel.Result? = null
@@ -32,6 +34,7 @@ class MainActivity : AudioServiceActivity() {
         danmaku = TvDanmaku(this, flutterEngine)
         media = PowerMedia(flutterEngine)
         cardShare = PowerCardShare(this, flutterEngine)
+        replyInference = ReplyInference(applicationContext, flutterEngine)
         alertChannel = PowerAlerts(applicationContext).bind(this, flutterEngine)
         scanChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pilipower/scan").also {
             it.setMethodCallHandler { call, result ->
@@ -78,6 +81,8 @@ class MainActivity : AudioServiceActivity() {
         scanResult = null
         danmaku?.close()
         danmaku = null
+        replyInference?.close()
+        replyInference = null
         cardShare?.close()
         cardShare = null
         media?.close()

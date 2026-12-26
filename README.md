@@ -10,11 +10,11 @@ PiliPower 是基于 [PiliPlus 手机版](https://github.com/bggRGjQaUbCoE/PiliPl
 
 Android 7.0 及以上，通用 APK 包含 arm64-v8a、armeabi-v7a 和 x86_64。包名 `com.pilipower.app`，可与原版及电视版共存。
 
-[查看 2.2.6 的设置入口、通知限制和上游贡献说明](PILIPOWER.md#226-的使用入口)
+[2.3.0 评论过滤指南](PILIPOWER.md#ai-评论过滤) · [设置入口、通知限制和上游贡献](PILIPOWER.md#226-的使用入口)
 
 ## 和 PiliPlus 手机版有什么区别？
 
-以下对照 [PiliPlus 8800b6e05](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/8800b6e05) 与 PiliPower 2.2.7。上游后续版本可能已有相似改进。PiliPower 保留了原版的手机触屏界面、MPV 播放器、账号体系和视频详情页。以下是这个下游版本累积的改动。
+以下对照 [PiliPlus 8800b6e05](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/8800b6e05) 与 PiliPower 2.3.0。上游后续版本可能已有相似改进。PiliPower 保留了原版的手机触屏界面、MPV 播放器、账号体系和视频详情页。以下是这个下游版本累积的改动。
 
 | 场景 | 原版基础 | PiliPower 的改进 |
 | --- | --- | --- |
@@ -23,7 +23,8 @@ Android 7.0 及以上，通用 APK 包含 arm64-v8a、armeabi-v7a 和 x86_64。�
 | 长时间暂停后播放或拖动 | 过期地址在重新连接时可能无法继续取流 | 检查音视频链接有效期，必要时重新获取地址，保留进度和播放状态，切集后忽略旧结果。 |
 | 找早期投稿与评论 | 投稿支持最新发布、最多播放等顺序，评论支持时间和热度排序 | 投稿可选「最旧发布」，从最早的作品开始浏览。主评论和楼中楼可分别选择最新、最热或最旧，并记住各自的默认设置。 |
 | 分享评论和动态 | 生成图片后调用系统分享 | 连续分享时，每张图片独立保留。Android 10 及以上还能选择「保存并分享」。详见[图片分享与排查](PILIPOWER.md#图片分享与排查)。 |
-| 评论区 | 黑名单和正则过滤 | 按正文、昵称或 UID 的部分文字匹配。可完全隐藏或保留灰化评论，长按评论能快速添加规则。 |
+| 评论关键词屏蔽 | 黑名单和正则过滤 | 按正文、昵称或 UID 的部分文字匹配。可完全隐藏或保留灰化评论，长按评论能快速添加规则。 |
+| AI 评论过滤 | 沿用已有屏蔽机制 | 支持鱼灾识别、模板句式、可选的手机本地模型和共享 UID 名单。长按可查看命中依据、标记 AI 或真人。默认关闭，启用后可选择仅标记、灰化、折叠、隐藏并留提示或完全隐藏。 |
 | 关注和推荐 | 应用内查看更新 | 全部关注列表补齐未读圆点。Android 可分别开启 UP 更新和推荐视频通知，由系统定期安排检查。 |
 | 辅助其他设备登录 | 提供登录本机的二维码 | Android「我的 → 扫一扫」支持相机和相册识别，明确确认后辅助网页登录和电视端登录。 |
 | 弹幕合并与直播 | 按分段合并相同内容，直播同步解压 | 点播按 15 秒分组，可按人数计数。直播压缩消息在后台解析，保留消息顺序。 |
@@ -55,4 +56,4 @@ Android 7.0 及以上，通用 APK 包含 arm64-v8a、armeabi-v7a 和 x86_64。�
 
 ## 参与和许可
 
-欢迎提交 Issue 和 Pull Request。应用沿用 [GPL v3](LICENSE)。独立诊断工具按文件头的 [MITNC](LICENSE-MITNC) 授权。第三方代码保留各自的版权与许可，详见 [canvas_danmaku](third_party/canvas_danmaku/LICENSE) 和 [media_kit_video](third_party/media_kit_video/LICENSE)。请遵守服务条款和内容授权。
+欢迎提交 Issue 和 Pull Request。应用沿用 [GPL v3](LICENSE)。独立诊断工具按文件头的 [MITNC](LICENSE-MITNC) 授权。第三方代码保留各自的版权与许可，详见 [canvas_danmaku](third_party/canvas_danmaku/LICENSE) 和 [media_kit_video](third_party/media_kit_video/LICENSE)。评论过滤集成的项目、模型来源与许可见[说明](PILIPOWER.md#评论过滤来源与许可)、[过滤组件声明](assets/licenses/reply_filter.txt)和 [ONNX Runtime 声明](assets/licenses/onnxruntime.txt)。请遵守服务条款和内容授权。

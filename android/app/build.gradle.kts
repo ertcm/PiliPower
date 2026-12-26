@@ -107,6 +107,8 @@ kotlin {
 dependencies {
     // Decode login QR codes locally, including on devices without Google Play.
     implementation("com.google.zxing:core:3.5.4")
+    // The runtime ships with the signed APK. Only verified model data is optional.
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
 }
 
 flutter {
