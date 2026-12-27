@@ -207,7 +207,11 @@ class _InsightState extends State<_Insight> {
                 controlAffinity: ListTileControlAffinity.trailing,
                 contentPadding: EdgeInsets.zero,
                 title: const Text('启用 AI 评论过滤'),
-                subtitle: const Text('关闭时仍可编辑本地名单'),
+                subtitle: Text(
+                  o.has(.officialAccount) && o.has(.checkProfiles)
+                      ? '开启后按 UID 向 B 站核对作者提示，可在识别规则中关闭'
+                      : '关闭时仍可编辑本地名单',
+                ),
                 value: false,
                 onChanged: _busy
                     ? null

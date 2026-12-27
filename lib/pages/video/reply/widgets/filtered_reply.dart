@@ -36,7 +36,8 @@ class FilteredReply extends StatefulWidget {
   State<FilteredReply> createState() => _FilteredReplyState();
 }
 
-class _FilteredReplyState extends State<FilteredReply> {
+class _FilteredReplyState extends State<FilteredReply>
+    with WidgetsBindingObserver {
   ReplyFilters get filters => widget.filters ?? ReplyFilters.instance;
   int get viewer => widget.viewer ?? Accounts.main.mid;
   int _ticket = 0;
@@ -96,11 +97,30 @@ class _FilteredReplyState extends State<FilteredReply> {
     final next = active ? Scrollable.maybeOf(context)?.position : null;
     if (_activeRoute == active && identical(next, _position)) return;
     _position?.isScrollingNotifier.removeListener(_whenStill);
+    if (_activeRoute != active) {
+      if (active) {
+        WidgetsBinding.instance.addObserver(this);
+      } else {
+        WidgetsBinding.instance.removeObserver(this);
+      }
+    }
     _viewportEpoch++;
     _activeRoute = active;
     _position = next;
     _position?.isScrollingNotifier.addListener(_whenStill);
     _whenStill();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      // A lookup can have been skipped or discarded while not foregrounded.
+      // No scroll or list rebuild is guaranteed when unlocking the phone.
+      _whenStill();
+      if (_scheduled) WidgetsBinding.instance.ensureVisualUpdate();
+    } else {
+      _viewportEpoch++;
+    }
   }
 
   bool _visible() {
@@ -303,6 +323,7 @@ class _FilteredReplyState extends State<FilteredReply> {
   @override
   void dispose() {
     _ticket++;
+    if (_activeRoute) WidgetsBinding.instance.removeObserver(this);
     _position?.isScrollingNotifier.removeListener(_whenStill);
     unawaited(_notice?.cancel());
     filters.removeListener(_changed);

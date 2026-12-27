@@ -261,7 +261,7 @@ class _ReplyFilterPageState extends State<ReplyFilterPage> {
           secondary: const Icon(Icons.auto_awesome_outlined),
           subtitle: Text(
             o.enabled
-                ? '${o.mode.label} · ${o.action.label}${o.lookupAccounts ? " · 自动核对主页" : ""}'
+                ? '${o.mode.label} · ${o.action.label}${o.lookupAccounts ? "\n自动核对 B 站主页提示" : ""}'
                 : o.has(.officialAccount) && o.has(.checkProfiles)
                 ? '开启后按 UID 向 B 站核对作者提示，可在识别规则中关闭'
                 : '关闭时保留配置，原有关键词屏蔽仍然生效',
@@ -352,7 +352,7 @@ class _ReplyFilterPageState extends State<ReplyFilterPage> {
         _nav(
           Icons.science_outlined,
           '试一条评论',
-          '在本机预览判定结果，不会发表评论',
+          '仅在本机预览，不会发表评论',
           () => ReplyFilterPreview.open(context, service),
         ),
       ]),
@@ -389,19 +389,19 @@ class _ReplyFilterPageState extends State<ReplyFilterPage> {
       _toggle(
         .officialAccount,
         'B 站疑似 AI 账号',
-        '按官方提示处理该账号的评论，真人名单和保护项优先。个人签名不算官方提示',
+        '按官方提示处理评论。真人名单和保护项优先，个人签名不算依据',
       ),
       if (o.has(.officialAccount)) ...[
         _toggle(
           .checkProfiles,
           '自动核对主页提示',
-          '停留在评论区时，按 UID 向 B 站匿名查询屏幕内的作者。关闭后仍可使用已访问主页的提示',
+          '停止滚动后，按 UID 向 B 站匿名查询可见作者。关闭后仍可使用已访问主页的提示',
         ),
         if (o.enabled)
           ListTile(
             leading: const Icon(Icons.person_search_outlined),
             title: const Text('核对指定 UID'),
-            subtitle: const Text('查询主页的官方提示，不会加入手动名单'),
+            subtitle: const Text('只查官方提示，不加入手动名单'),
             onTap: () => showDialog<void>(
               context: context,
               builder: (_) => _AccountLookup(service),

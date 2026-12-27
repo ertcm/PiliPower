@@ -180,6 +180,56 @@ void main() {
     },
   );
 
+  testWidgets('only resume the pending visible lookup when the app returns', (
+    t,
+  ) async {
+    await t.pumpWidget(screen([row(reply(42, 1))]));
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    try {
+      await step(t);
+      expect(calls, isEmpty);
+      expect(find.text('正文1'), findsOneWidget);
+    } finally {
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    }
+    await t.pump();
+    await step(t);
+    expect(calls, ['42']);
+    expect(find.text(_reason), findsOneWidget);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pump();
+    await step(t);
+    expect(calls, ['42']);
+  });
+
+  testWidgets(
+    'discard a stale result while inactive and retry only after resuming',
+    (t) async {
+      final first = Completer<AccountNotice>();
+      fetch = (_) async =>
+          calls.length == 1 ? first.future : AccountNotice.unmarked;
+      await t.pumpWidget(screen([row(reply(42, 1))]));
+      await step(t);
+      expect(calls, ['42']);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      try {
+        first.complete(AccountNotice.flagged);
+        await step(t);
+        expect(filters.profiles.cached('42'), isNull);
+        expect(find.text('正文1'), findsOneWidget);
+      } finally {
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      }
+      expect(t.binding.hasScheduledFrame, isTrue);
+      await t.pumpAndSettle();
+      await step(t);
+      expect(calls, ['42', '42']);
+      expect(filters.profiles.cached('42'), AccountNotice.unmarked);
+      expect(find.text('正文1'), findsOneWidget);
+    },
+  );
+
   testWidgets('fast scrolling skips cached rows outside the viewport', (
     t,
   ) async {
