@@ -32,6 +32,8 @@ enum ReplyFlag {
   targetedAt(false),
   aggressiveAt(false),
   official(true),
+  officialAccount(true),
+  checkProfiles(true),
   remember(true),
   protectSelf(true),
   protectUp(true),
@@ -120,6 +122,8 @@ class ReplyFilterOptions {
   bool get needsModel => enabled && mode != .rules;
   bool get wholeThread => has(.children) && has(.wholeThread);
   bool get usesShared => enabled && has(.shared);
+  bool get useAccountNotices => enabled && has(.officialAccount);
+  bool get lookupAccounts => useAccountNotices && has(.checkProfiles);
   LocalMark markOf(String uid) => human.contains(uid)
       ? .human
       : ai.contains(uid)

@@ -15,6 +15,7 @@ import 'package:PiliPlus/models_new/space/space/tab2.dart';
 import 'package:PiliPlus/pages/common/common_data_controller.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/extension/nested_scroll_ext.dart';
+import 'package:PiliPlus/utils/reply_filter/controller.dart';
 import 'package:PiliPlus/utils/request_utils.dart';
 import 'package:PiliPlus/utils/share_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -76,6 +77,15 @@ class MemberController extends CommonDataController<SpaceData, SpaceData?>
   bool customHandleResponse(bool isRefresh, Success<SpaceData> response) {
     final data = response.response;
     final card = data.card;
+    if (!isClosed &&
+        card?.prInfo != null &&
+        identical(account, Accounts.main)) {
+      ReplyFilters.instance.observeProfile(
+        mid,
+        card?.mid,
+        card?.prInfo?.content,
+      );
+    }
     username = card?.name ?? '';
     userAvatar = card?.face;
 

@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:isolate';
 
+import 'package:PiliPlus/http/proxy.dart';
+import 'package:PiliPlus/utils/reply_filter/account_checks.dart';
+import 'package:PiliPlus/utils/reply_filter/account_notice.dart';
 import 'package:PiliPlus/utils/reply_filter/avatar.dart';
 import 'package:PiliPlus/utils/reply_filter/detector.dart';
 import 'package:PiliPlus/utils/reply_filter/history.dart';
@@ -11,6 +14,7 @@ import 'package:PiliPlus/utils/reply_filter/shared_list.dart';
 import 'package:PiliPlus/utils/reply_filter/work_queue.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hive_ce/hive.dart';
 
@@ -18,6 +22,7 @@ typedef _RuleInput = ({
   ReplySample sample,
   ReplyFilterOptions options,
   bool shared,
+  bool officialAccount,
   bool remembered,
   AvatarSignals? avatar,
   double? score,
@@ -32,6 +37,7 @@ Future<List<ReplyVerdict>> _runRules(List<_RuleInput> inputs) => Isolate.run(
         job.sample,
         job.options,
         shared: job.shared,
+        officialAccount: job.officialAccount,
         remembered: job.remembered,
         avatar: job.avatar,
         probability: job.score,
@@ -42,12 +48,17 @@ Future<List<ReplyVerdict>> _runRules(List<_RuleInput> inputs) => Isolate.run(
 /// Notifies comment cells only on changes affecting decisions. Network progress
 /// and statistics have separate lifetimes and never rebuild the comment list.
 class ReplyFilters extends ChangeNotifier {
-  ReplyFilters(this.settings, this.cache, {ReplyLocalModel? local})
-    : model = local ?? ReplyLocalModel(),
-      shared = SharedReplyList(cache),
-      options = ReplyFilterOptions.decode(
-        settings.get(SettingBoxKey.replyAiFilter),
-      ) {
+  ReplyFilters(
+    this.settings,
+    this.cache, {
+    ReplyLocalModel? local,
+    AccountNoticeChecks? checks,
+  }) : model = local ?? ReplyLocalModel(),
+       profiles = checks ?? AccountNoticeChecks(),
+       shared = SharedReplyList(cache),
+       options = ReplyFilterOptions.decode(
+         settings.get(SettingBoxKey.replyAiFilter),
+       ) {
     model.revision.addListener(_modelChanged);
     shared.revision.addListener(_sharedChanged);
     _watch = settings.watch(key: SettingBoxKey.replyAiFilter).listen((event) {
@@ -58,7 +69,67 @@ class ReplyFilters extends ChangeNotifier {
     _activate();
   }
 
-  static final instance = ReplyFilters(GStorage.setting, GStorage.localCache);
+  static final instance = _create();
+  static ReplyFilters _create() {
+    final reader = PublicSpaceReader(
+      proxy: () => Pref.enableSystemProxy
+          ? parseHttpProxy(Pref.systemProxyHost, Pref.systemProxyPort)
+          : null,
+    );
+    return ReplyFilters(
+      GStorage.setting,
+      GStorage.localCache,
+      checks: AccountNoticeChecks(fetch: reader.lookup, cancel: reader.close),
+    );
+  }
+
+  final AccountNoticeChecks profiles;
+
+  bool _flagged(String uid) =>
+      options.useAccountNotices &&
+      profiles.cached(uid) == AccountNotice.flagged;
+
+  /// A space is already being loaded by the user. Its verified owner and
+  /// system notice supersede an older anonymous response for that owner.
+  void observeProfile(int requested, String? owner, String? content) {
+    if (_disposed ||
+        !options.useAccountNotices ||
+        owner != requested.toString()) {
+      return;
+    }
+    profiles.observe(requested.toString(), content);
+  }
+
+  bool get canCheckProfiles => options.lookupAccounts && profiles.fetch != null;
+
+  void checkVisible(ReplySample item, String key, bool Function() visible) {
+    if (_disposed ||
+        !canCheckProfiles ||
+        key.isEmpty ||
+        folded(key) ||
+        !ReplyFilterOptions.validUid(item.uid) ||
+        profiles.cached(item.uid) != null) {
+      return;
+    }
+    // Check even short, ordinary replies. Skip protected or already decided
+    // authors before doing any networking or scoring their text.
+    final check = ReplyDetector.evaluate(
+      item,
+      options,
+      deferText: true,
+      shared: options.usesShared && shared.contains(item.uid),
+    );
+    if (!check.deferred) return;
+    final generation = _epoch;
+    unawaited(
+      profiles.check(
+        item.uid,
+        () =>
+            !_disposed && generation == _epoch && canCheckProfiles && visible(),
+      ),
+    );
+  }
+
   final Box<dynamic> settings, cache;
   final ReplyLocalModel model;
   final SharedReplyList shared;
@@ -157,6 +228,11 @@ class ReplyFilters extends ChangeNotifier {
     final previous = options;
     options = next;
     if (!next.enabled) _folded.clear();
+    if (!next.useAccountNotices) {
+      profiles.reset(clear: true);
+    } else if (!next.lookupAccounts && previous.lookupAccounts) {
+      profiles.reset();
+    }
     if (!next.usesShared || !next.has(.autoSync) && previous.has(.autoSync)) {
       shared.cancel();
     }
@@ -226,6 +302,7 @@ class ReplyFilters extends ChangeNotifier {
   }
 
   void clearReviewCache() {
+    if (!_disposed) profiles.reset(clear: true);
     _stopAvatars();
     _longRules.reset();
     _models.reset();
@@ -268,6 +345,7 @@ class ReplyFilters extends ChangeNotifier {
           options: config,
           remembered: false,
           shared: false,
+          officialAccount: false,
           avatar: null,
           score: score,
         ),
@@ -321,6 +399,7 @@ class ReplyFilters extends ChangeNotifier {
     options,
     deferText: deferText,
     shared: options.usesShared && shared.contains(sample.uid),
+    officialAccount: _flagged(sample.uid),
     remembered:
         options.has(.remember) &&
         memory.known(sample.uid, id, _now, options.memoryDays),
@@ -348,6 +427,7 @@ class ReplyFilters extends ChangeNotifier {
         sample: sample,
         options: options,
         shared: options.usesShared && shared.contains(sample.uid),
+        officialAccount: _flagged(sample.uid),
         remembered:
             options.has(.remember) &&
             memory.known(sample.uid, id, _now, options.memoryDays),
@@ -393,6 +473,7 @@ class ReplyFilters extends ChangeNotifier {
     model.revision.removeListener(_modelChanged);
     shared.revision.removeListener(_sharedChanged);
     clearReviewCache();
+    profiles.dispose();
     super.dispose();
   }
 }

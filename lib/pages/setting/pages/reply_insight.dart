@@ -65,11 +65,15 @@ class _InsightState extends State<_Insight> {
   bool _busy = false;
   String? _hint;
   String? _collected;
+  StreamSubscription<String>? _notice;
 
   @override
   void initState() {
     super.initState();
     service.addListener(_change);
+    _notice = service.profiles.changes.listen((uid) {
+      if (uid == item.uid && mounted) _change();
+    });
     _evaluate(widget.decision);
   }
 
@@ -91,6 +95,7 @@ class _InsightState extends State<_Insight> {
 
   @override
   void dispose() {
+    unawaited(_notice?.cancel());
     service.removeListener(_change);
     super.dispose();
   }
@@ -117,6 +122,24 @@ class _InsightState extends State<_Insight> {
     () => service.mark(item.uid, mark),
     mark == .none ? '已取消手动标记' : '仅保存到本地名单，可随时撤销',
   );
+
+  Future<void> _checkProfile() async {
+    if (_busy || !service.options.useAccountNotices) return;
+    setState(() {
+      _busy = true;
+      _hint = null;
+    });
+    final value = await service.profiles.check(
+      item.uid,
+      () => mounted && service.options.useAccountNotices,
+      manual: true,
+    );
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _hint = value.message;
+    });
+  }
 
   Future<void> _sample() => _run(() async {
     final avatar = await service.loadAvatar(item.avatar, () => mounted);
@@ -243,6 +266,12 @@ class _InsightState extends State<_Insight> {
               const SizedBox(height: 8),
               Text('分值表示特征匹配程度，无法证明作者身份。', style: theme.textTheme.bodySmall),
             ],
+            if (valid && o.useAccountNotices && result.source != .account)
+              TextButton.icon(
+                onPressed: _busy ? null : _checkProfile,
+                icon: const Icon(Icons.person_search_outlined),
+                label: const Text('核对主页的疑似 AI 账号提示'),
+              ),
             if (o.enabled && widget.id.isNotEmpty)
               TextButton.icon(
                 onPressed: _busy

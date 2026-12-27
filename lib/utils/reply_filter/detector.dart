@@ -20,11 +20,13 @@ class ReplySample {
     this.following = false,
     this.pinned = false,
     this.official = false,
+    this.officialAccount = false,
     this.nested = false,
   });
   final String text, uid, name, avatar;
   final int level, likes;
   final bool senior, self, up, following, pinned, official, nested;
+  final bool officialAccount;
 }
 
 enum FilterSource {
@@ -34,6 +36,7 @@ enum FilterSource {
   temporary('本次折叠'),
   shared('共享名单'),
   platform('平台 AI 标签'),
+  account('B 站标记 · 疑似 AI 账号'),
   fish('疑似鱼灾'),
   template('疑似 AI 评论'),
   mention('正文含 @'),
@@ -128,6 +131,7 @@ abstract final class ReplyDetector {
     ReplyFilterOptions options, {
     bool deferText = false,
     bool shared = false,
+    bool officialAccount = false,
     bool remembered = false,
     AvatarSignals? avatar,
     double? probability,
@@ -155,6 +159,16 @@ abstract final class ReplyDetector {
       return exact(.platform, '平台标注 AI 生成或总结');
     }
     if (on(.protectPinned) && item.pinned) return exempt('置顶评论');
+    if (valid &&
+        on(.officialAccount) &&
+        (item.officialAccount || officialAccount)) {
+      return exact(
+        .account,
+        item.officialAccount
+            ? 'B 站在评论的账号标签中提示该作者疑似 AI 账号'
+            : 'B 站在作者主页提示该账号疑似 AI 账号，请注意甄别内容真实性',
+      );
+    }
     if (valid &&
         options.usesShared &&
         shared &&

@@ -2,11 +2,14 @@ import 'dart:async';
 
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
     show ReplyInfo;
+import 'package:PiliPlus/models/common/reply/keyword_rules.dart';
 import 'package:PiliPlus/pages/setting/pages/reply_insight.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/reply_filter/controller.dart';
 import 'package:PiliPlus/utils/reply_filter/detector.dart';
 import 'package:PiliPlus/utils/reply_filter/reply_adapter.dart';
+import 'package:flutter/rendering.dart'
+    show RenderAbstractViewport, RenderBox, MatrixUtils;
 import 'package:material_ui/material_ui.dart';
 
 /// The underlying protobuf and its reply count stay intact. Hidden comments
@@ -37,7 +40,11 @@ class _FilteredReplyState extends State<FilteredReply> {
   ReplyFilters get filters => widget.filters ?? ReplyFilters.instance;
   int get viewer => widget.viewer ?? Accounts.main.mid;
   int _ticket = 0;
+  int _viewportEpoch = 0;
   int? _fingerprint;
+  StreamSubscription<String>? _notice;
+  ScrollPosition? _position;
+  bool _scheduled = false, _activeRoute = false;
   bool _shown = false;
   ReplyInfo? _matchedChild;
   ReplyVerdict _result = const ReplyVerdict();
@@ -46,6 +53,7 @@ class _FilteredReplyState extends State<FilteredReply> {
   void initState() {
     super.initState();
     filters.addListener(_changed);
+    _bindNotices();
     _evaluate();
   }
 
@@ -55,9 +63,113 @@ class _FilteredReplyState extends State<FilteredReply> {
     if (oldWidget.filters != widget.filters) {
       (oldWidget.filters ?? ReplyFilters.instance).removeListener(_changed);
       filters.addListener(_changed);
+      _bindNotices();
       _fingerprint = null;
     }
     if (_fingerprint != _identity()) _evaluate();
+  }
+
+  void _bindNotices() {
+    unawaited(_notice?.cancel());
+    _notice = !filters.options.useAccountNotices
+        ? null
+        : filters.profiles.changes.listen((uid) {
+            if (!mounted || !filters.options.useAccountNotices) return;
+            if (uid == ReplyKeywords.uid(widget.item) ||
+                filters.options.wholeThread &&
+                    widget.item.replies.any(
+                      (r) => ReplyKeywords.uid(r) == uid,
+                    )) {
+              setState(_evaluate);
+            }
+          });
+  }
+
+  // Slivers also build rows outside the viewport. Only schedule a public
+  // lookup after layout, when this route is visible and scrolling has stopped.
+  void _watchViewport() {
+    final enabled = filters.canCheckProfiles;
+    final active =
+        enabled &&
+        TickerMode.valuesOf(context).enabled &&
+        (ModalRoute.isCurrentOf(context) ?? true);
+    final next = active ? Scrollable.maybeOf(context)?.position : null;
+    if (_activeRoute == active && identical(next, _position)) return;
+    _position?.isScrollingNotifier.removeListener(_whenStill);
+    _viewportEpoch++;
+    _activeRoute = active;
+    _position = next;
+    _position?.isScrollingNotifier.addListener(_whenStill);
+    _whenStill();
+  }
+
+  bool _visible() {
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (!mounted ||
+        !_activeRoute ||
+        (state != null && state != AppLifecycleState.resumed) ||
+        _position?.isScrollingNotifier.value == true) {
+      return false;
+    }
+    final node = context.findRenderObject();
+    if (node is! RenderBox ||
+        !node.attached ||
+        !node.hasSize ||
+        node.size.isEmpty) {
+      return false;
+    }
+    final viewport = RenderAbstractViewport.maybeOf(node);
+    if (viewport == null) return true;
+    final bounds = MatrixUtils.transformRect(
+      node.getTransformTo(viewport),
+      node.paintBounds,
+    );
+    return bounds.isFinite &&
+        !bounds.isEmpty &&
+        bounds.overlaps(viewport.paintBounds);
+  }
+
+  void _whenStill() {
+    if (_position?.isScrollingNotifier.value == true) {
+      // A queued timer can run before the next frame has applied the new
+      // sliver transform. Retire all pre-scroll visibility checks now.
+      _viewportEpoch++;
+      return;
+    }
+    if (_scheduled || !_activeRoute || !filters.canCheckProfiles) return;
+    _scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scheduled = false;
+      if (!mounted || !filters.canCheckProfiles || !_visible()) return;
+      final ticket = _ticket;
+      final viewport = _viewportEpoch;
+      final account = viewer;
+      bool visible() =>
+          mounted &&
+          ticket == _ticket &&
+          viewport == _viewportEpoch &&
+          account == viewer &&
+          _visible();
+      final item = widget.item;
+      void check(ReplyInfo r, bool inline) {
+        if (filters.profiles.cached(ReplyKeywords.uid(r)) != null) return;
+        filters.checkVisible(
+          sampleFor(r, self: account, up: widget.up, inline: inline),
+          _key(r),
+          visible,
+        );
+      }
+
+      check(item, widget.inline);
+      if (widget.preview != null &&
+          filters.options.wholeThread &&
+          !_result.hit &&
+          _result.source != .protected) {
+        for (final child in item.replies) {
+          check(child, true);
+        }
+      }
+    });
   }
 
   int? _identity() {
@@ -76,6 +188,7 @@ class _FilteredReplyState extends State<FilteredReply> {
       c.isAdminTop,
       c.isVoteTop,
       c.labelText,
+      Object.hashAll(c.cardLabels.map((l) => l.textContent)),
       widget.inline,
       widget.up,
       viewer,
@@ -88,6 +201,10 @@ class _FilteredReplyState extends State<FilteredReply> {
                   identityHashCode(e),
                   e.content.message,
                   e.replyControl.following,
+                  e.replyControl.labelText,
+                  Object.hashAll(
+                    e.replyControl.cardLabels.map((l) => l.textContent),
+                  ),
                   e.like,
                 ),
               ),
@@ -97,7 +214,9 @@ class _FilteredReplyState extends State<FilteredReply> {
   }
 
   void _changed() {
-    if (mounted) setState(_evaluate);
+    if (!mounted) return;
+    if ((_notice != null) != filters.options.useAccountNotices) _bindNotices();
+    setState(_evaluate);
   }
 
   String _key(ReplyInfo reply) =>
@@ -125,6 +244,7 @@ class _FilteredReplyState extends State<FilteredReply> {
     final key = _key(r);
     final initial = _result = filters.immediate(sample, key);
     unawaited(_finish(sample, key, initial, live));
+    _whenStill();
   }
 
   Future<void> _finish(
@@ -183,6 +303,8 @@ class _FilteredReplyState extends State<FilteredReply> {
   @override
   void dispose() {
     _ticket++;
+    _position?.isScrollingNotifier.removeListener(_whenStill);
+    unawaited(_notice?.cancel());
     filters.removeListener(_changed);
     super.dispose();
   }
@@ -200,6 +322,7 @@ class _FilteredReplyState extends State<FilteredReply> {
 
   @override
   Widget build(BuildContext context) {
+    _watchViewport();
     final action = _result.action;
     if (!widget.inline) {
       filters.rendered(

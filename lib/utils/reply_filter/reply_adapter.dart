@@ -1,6 +1,7 @@
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
     show ReplyInfo;
 import 'package:PiliPlus/models/common/reply/keyword_rules.dart';
+import 'package:PiliPlus/utils/reply_filter/account_notice.dart';
 import 'package:PiliPlus/utils/reply_filter/detector.dart';
 
 /// Only uses fields already present on the reply. Never fetches profiles.
@@ -31,6 +32,11 @@ ReplySample sampleFor(
     up: up != null && up > 0 && uid == up.toString(),
     following: control.following,
     pinned: control.isUpTop || control.isAdminTop || control.isVoteTop,
+    officialAccount:
+        OfficialAccountNotice.matches(control.labelText, badge: true) ||
+        control.cardLabels.any(
+          (l) => OfficialAccountNotice.matches(l.textContent, badge: true),
+        ),
     official:
         ReplyDetector.officialLabel(control.labelText) ||
         control.cardLabels.any(

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:PiliPlus/pages/setting/pages/reply_filter_edit.dart';
 import 'package:PiliPlus/utils/reply_filter/controller.dart';
+import 'package:PiliPlus/utils/reply_filter/detector.dart';
 import 'package:PiliPlus/utils/reply_filter/options.dart';
 import 'package:PiliPlus/utils/reply_filter/resources.dart';
 import 'package:material_ui/material_ui.dart';
@@ -242,7 +243,7 @@ class _ReplyFilterPageState extends State<ReplyFilterPage> {
   List<Widget> _home() {
     final local = service.model;
     final modeHint = switch (o.mode) {
-      .rules => '只看本地规则和名单，不加载模型。',
+      .rules => '使用规则、名单和已开启的平台标记，不加载模型。',
       .hybrid =>
         local.available
             ? '先检查规则，再用本机模型复核可疑评论。仅模型分高时只标记。'
@@ -260,7 +261,9 @@ class _ReplyFilterPageState extends State<ReplyFilterPage> {
           secondary: const Icon(Icons.auto_awesome_outlined),
           subtitle: Text(
             o.enabled
-                ? '${o.mode.label} · ${o.action.label}'
+                ? '${o.mode.label} · ${o.action.label}${o.lookupAccounts ? " · 自动核对主页" : ""}'
+                : o.has(.officialAccount) && o.has(.checkProfiles)
+                ? '开启后按 UID 向 B 站核对作者提示，可在识别规则中关闭'
                 : '关闭时保留配置，原有关键词屏蔽仍然生效',
           ),
           value: o.enabled,
@@ -355,7 +358,7 @@ class _ReplyFilterPageState extends State<ReplyFilterPage> {
       ]),
       _title('隐私与重置'),
       _note(
-        '检测在本机完成。评论不会发给第三方，手动标记不会触发 B 站拉黑。设置备份包含自定义词库、手动名单和头像特征，不含模型文件和推断记录。',
+        '正文在本机判断。核对主页时只用作者 UID 向 B 站读取公开提示，不携带登录凭据，不上传评论。手动标记不会触发 B 站拉黑。设置备份包含自定义词库、手动名单和头像特征，不含模型文件和推断记录。',
       ),
       ListTile(
         leading: const Icon(Icons.restore_rounded),
@@ -380,6 +383,32 @@ class _ReplyFilterPageState extends State<ReplyFilterPage> {
   }
 
   List<Widget> _rules() => [
+    _title('B 站官方提示'),
+    _box([
+      _toggle(.official, '官方 AI 总结与生成标签', '按单条评论识别，包括带标签的置顶总结'),
+      _toggle(
+        .officialAccount,
+        'B 站疑似 AI 账号',
+        '按官方提示处理该账号的评论，真人名单和保护项优先。个人签名不算官方提示',
+      ),
+      if (o.has(.officialAccount)) ...[
+        _toggle(
+          .checkProfiles,
+          '自动核对主页提示',
+          '停留在评论区时，按 UID 向 B 站匿名查询屏幕内的作者。关闭后仍可使用已访问主页的提示',
+        ),
+        if (o.enabled)
+          ListTile(
+            leading: const Icon(Icons.person_search_outlined),
+            title: const Text('核对指定 UID'),
+            subtitle: const Text('查询主页的官方提示，不会加入手动名单'),
+            onTap: () => showDialog<void>(
+              context: context,
+              builder: (_) => _AccountLookup(service),
+            ),
+          ),
+      ],
+    ]),
     _title('强度与阈值'),
     _box([
       _wrap([
@@ -466,7 +495,6 @@ class _ReplyFilterPageState extends State<ReplyFilterPage> {
     ]),
     _title('直接处理'),
     _box([
-      _toggle(.official, '官方 AI 总结与生成标签', '识别平台标签，包括带标签的置顶总结'),
       _toggle(
         .targetedAt,
         '过滤纯 @ 或命中特征词的提及',
@@ -850,6 +878,11 @@ class _ReplyFilterPageState extends State<ReplyFilterPage> {
             minHeight: 6,
           ),
         ),
+        ListTile(
+          dense: true,
+          title: const Text('来自 B 站疑似 AI 账号提示'),
+          trailing: Text('${s.from(FilterSource.account)}'),
+        ),
         for (final a in FilterAction.values)
           ListTile(
             dense: true,
@@ -890,8 +923,8 @@ class _ReplyFilterPageState extends State<ReplyFilterPage> {
         ),
         ListTile(
           leading: const Icon(Icons.cleaning_services_outlined),
-          title: const Text('释放推理与头像缓存'),
-          subtitle: const Text('保留已下载的模型和手动头像样本'),
+          title: const Text('释放推理、头像与主页提示缓存'),
+          subtitle: const Text('保留模型和手动样本。重新浏览时可按设置再次核对主页'),
           onTap: () {
             service.clearReviewCache();
             _toast('已请求释放缓存');
@@ -900,4 +933,85 @@ class _ReplyFilterPageState extends State<ReplyFilterPage> {
       ]),
     ];
   }
+}
+
+class _AccountLookup extends StatefulWidget {
+  const _AccountLookup(this.service);
+  final ReplyFilters service;
+
+  @override
+  State<_AccountLookup> createState() => _AccountLookupState();
+}
+
+class _AccountLookupState extends State<_AccountLookup> {
+  final _input = TextEditingController();
+  String? _hint;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  Future<void> _check() async {
+    if (_busy) return;
+    final uid = _input.text.trim();
+    if (!ReplyFilterOptions.validUid(uid)) {
+      setState(() => _hint = '请输入有效的数字 UID');
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _busy = true;
+      _hint = null;
+    });
+    final service = widget.service;
+    final value = await service.profiles.check(
+      uid,
+      () => mounted && service.options.useAccountNotices,
+      manual: true,
+    );
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _hint = value.message;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('核对指定 UID'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('仅核对 B 站公开的账号提示。近期结果会暂存在本机内存，不写入名单。'),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _input,
+          enabled: !_busy,
+          autofocus: true,
+          maxLength: 19,
+          keyboardType: TextInputType.number,
+          textInputAction: TextInputAction.search,
+          decoration: const InputDecoration(labelText: 'UID'),
+          onChanged: (_) {
+            if (_hint != null) setState(() => _hint = null);
+          },
+          onSubmitted: (_) => _check(),
+        ),
+        if (_busy) const LinearProgressIndicator(),
+        if (_hint != null) Text(_hint!),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('关闭'),
+      ),
+      FilledButton(onPressed: _busy ? null : _check, child: const Text('核对')),
+    ],
+  );
 }
