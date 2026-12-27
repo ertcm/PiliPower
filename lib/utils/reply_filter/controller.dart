@@ -9,6 +9,7 @@ import 'package:PiliPlus/utils/reply_filter/detector.dart';
 import 'package:PiliPlus/utils/reply_filter/history.dart';
 import 'package:PiliPlus/utils/reply_filter/local_model.dart';
 import 'package:PiliPlus/utils/reply_filter/options.dart';
+import 'package:PiliPlus/utils/reply_filter/persona.dart';
 import 'package:PiliPlus/utils/reply_filter/resources.dart';
 import 'package:PiliPlus/utils/reply_filter/shared_list.dart';
 import 'package:PiliPlus/utils/reply_filter/work_queue.dart';
@@ -23,6 +24,7 @@ typedef _RuleInput = ({
   ReplyFilterOptions options,
   bool shared,
   bool officialAccount,
+  PersonaEvidence? persona,
   bool remembered,
   AvatarSignals? avatar,
   double? score,
@@ -38,6 +40,7 @@ Future<List<ReplyVerdict>> _runRules(List<_RuleInput> inputs) => Isolate.run(
         job.options,
         shared: job.shared,
         officialAccount: job.officialAccount,
+        personaEvidence: job.persona,
         remembered: job.remembered,
         avatar: job.avatar,
         probability: job.score,
@@ -76,11 +79,17 @@ class ReplyFilters extends ChangeNotifier {
           ? parseHttpProxy(Pref.systemProxyHost, Pref.systemProxyPort)
           : null,
     );
-    return ReplyFilters(
+    late final ReplyFilters filters;
+    filters = ReplyFilters(
       GStorage.setting,
       GStorage.localCache,
-      checks: AccountNoticeChecks(fetch: reader.lookup, cancel: reader.close),
+      checks: AccountNoticeChecks(
+        fetch: (uid) =>
+            reader.lookup(uid, analyzePersona: filters.options.usePersonas),
+        cancel: reader.close,
+      ),
     );
+    return filters;
   }
 
   final AccountNoticeChecks profiles;
@@ -91,16 +100,41 @@ class ReplyFilters extends ChangeNotifier {
 
   /// A space is already being loaded by the user. Its verified owner and
   /// system notice supersede an older anonymous response for that owner.
-  void observeProfile(int requested, String? owner, String? content) {
-    if (_disposed ||
-        !options.useAccountNotices ||
-        owner != requested.toString()) {
+  void observeProfile(
+    int requested,
+    String? owner,
+    String? content, {
+    String? name,
+    String? bio,
+    bool hasNotice = true,
+  }) {
+    if (_disposed || !options.useProfiles || owner != requested.toString()) {
       return;
     }
-    profiles.observe(requested.toString(), content);
+    profiles.observe(
+      requested.toString(),
+      content,
+      name: options.usePersonas ? name : null,
+      bio: options.usePersonas ? bio : null,
+      hasNotice: hasNotice,
+    );
   }
 
-  bool get canCheckProfiles => options.lookupAccounts && profiles.fetch != null;
+  PersonaEvidence? _persona(String uid) =>
+      options.usePersonas ? profiles.evidence(uid) : null;
+
+  PersonaResult? personaFor(String uid) => _persona(uid)?.rate(options);
+  bool get _history => options.usePersonas && options.has(.personaHistory);
+  bool get canCheckProfiles =>
+      (options.lookupAccounts && profiles.fetch != null) || _history;
+
+  bool needsVisibleCheck(String uid) {
+    final report = profiles.report(uid);
+    if (report == null) return options.lookupAccounts && profiles.fetch != null;
+    return _history &&
+        report.traits != null &&
+        !(options.useAccountNotices && report.notice == .flagged);
+  }
 
   void checkVisible(ReplySample item, String key, bool Function() visible) {
     if (_disposed ||
@@ -108,7 +142,8 @@ class ReplyFilters extends ChangeNotifier {
         key.isEmpty ||
         folded(key) ||
         !ReplyFilterOptions.validUid(item.uid) ||
-        profiles.cached(item.uid) != null) {
+        !needsVisibleCheck(item.uid) ||
+        !visible()) {
       return;
     }
     // Check even short, ordinary replies. Skip protected or already decided
@@ -120,6 +155,11 @@ class ReplyFilters extends ChangeNotifier {
       shared: options.usesShared && shared.contains(item.uid),
     );
     if (!check.deferred) return;
+    if (profiles.cached(item.uid) != null) {
+      if (_history) profiles.observeReply(item.uid, key, item.text);
+      return;
+    }
+    if (!options.lookupAccounts) return;
     final generation = _epoch;
     unawaited(
       profiles.check(
@@ -228,10 +268,15 @@ class ReplyFilters extends ChangeNotifier {
     final previous = options;
     options = next;
     if (!next.enabled) _folded.clear();
-    if (!next.useAccountNotices) {
+    if (!next.useProfiles ||
+        previous.useAccountNotices != next.useAccountNotices ||
+        previous.usePersonas != next.usePersonas) {
       profiles.reset(clear: true);
     } else if (!next.lookupAccounts && previous.lookupAccounts) {
       profiles.reset();
+    }
+    if (!next.has(.personaHistory) && previous.has(.personaHistory)) {
+      profiles.forgetHistory();
     }
     if (!next.usesShared || !next.has(.autoSync) && previous.has(.autoSync)) {
       shared.cancel();
@@ -262,6 +307,7 @@ class ReplyFilters extends ChangeNotifier {
     }
     final value = options.mark(uid, next);
     if (next != .none) {
+      profiles.forgetHistory(uid);
       memory.forget(uid);
       _scheduleFlush();
     }
@@ -281,6 +327,7 @@ class ReplyFilters extends ChangeNotifier {
   }
 
   Future<void> forget(String uid) async {
+    profiles.forgetHistory(uid);
     memory.forget(uid);
     _refresh();
     await cache.put(_memoryKey, memory.encode());
@@ -290,6 +337,7 @@ class ReplyFilters extends ChangeNotifier {
     _flush?.cancel();
     _flush = null;
     memory.clear();
+    profiles.forgetHistory();
     await cache.delete(_memoryKey);
     _refresh();
   }
@@ -333,11 +381,26 @@ class ReplyFilters extends ChangeNotifier {
 
   /// Preview also works before opting in. It cannot contact public lists,
   /// fetch avatars or write even a soft account hint.
-  Future<ReplyVerdict> preview(ReplySample sample) async {
+  Future<ReplyVerdict> preview(
+    ReplySample sample, {
+    bool withProfile = false,
+  }) async {
+    if (withProfile &&
+        (!options.useProfiles || profiles.report(sample.uid)?.valid != true)) {
+      return const ReplyVerdict(reasons: ['主页核对结果已过期，请重新核对']);
+    }
     final config = options.withFlag(.enabled, true);
+    final account = withProfile && _flagged(sample.uid);
+    final persona = withProfile ? _persona(sample.uid) : null;
     Future<ReplyVerdict> evaluate([double? score]) async {
       if (sample.text.length <= _inlineLimit) {
-        return ReplyDetector.evaluate(sample, config, probability: score);
+        return ReplyDetector.evaluate(
+          sample,
+          config,
+          probability: score,
+          officialAccount: account,
+          personaEvidence: persona,
+        );
       }
       return (await _runRules([
         (
@@ -345,7 +408,8 @@ class ReplyFilters extends ChangeNotifier {
           options: config,
           remembered: false,
           shared: false,
-          officialAccount: false,
+          officialAccount: account,
+          persona: persona,
           avatar: null,
           score: score,
         ),
@@ -362,6 +426,12 @@ class ReplyFilters extends ChangeNotifier {
     return evaluate(probability);
   }
 
+  AvatarSignals? _cachedAvatar(ReplySample sample) {
+    if (!options.has(.avatar)) return null;
+    final uri = AvatarSignals.thumbnail(sample.avatar);
+    return uri == null ? null : _avatars.cached(uri);
+  }
+
   ReplyVerdict immediate(ReplySample sample, String id) {
     if (!options.enabled) return const ReplyVerdict();
     if (folded(id)) {
@@ -372,10 +442,7 @@ class ReplyFilters extends ChangeNotifier {
       );
     }
     if (options.usesShared && id.isNotEmpty) shared.maybeSync(options);
-    final uri = options.has(.avatar)
-        ? AvatarSignals.thumbnail(sample.avatar)
-        : null;
-    final avatar = uri == null ? null : _avatars.cached(uri);
+    final avatar = _cachedAvatar(sample);
     final result = _evaluate(
       sample,
       id,
@@ -400,6 +467,7 @@ class ReplyFilters extends ChangeNotifier {
     deferText: deferText,
     shared: options.usesShared && shared.contains(sample.uid),
     officialAccount: _flagged(sample.uid),
+    personaEvidence: _persona(sample.uid),
     remembered:
         options.has(.remember) &&
         memory.known(sample.uid, id, _now, options.memoryDays),
@@ -418,7 +486,10 @@ class ReplyFilters extends ChangeNotifier {
     bool active() => !_disposed && epoch == _epoch && live();
     if (!active() || !options.enabled) return null;
     var result = initial;
-    AvatarSignals? avatar;
+    // Keep the same local sample through the isolate and any model re-score.
+    var avatar = initial.deferred || initial.reviewText != null
+        ? _cachedAvatar(sample)
+        : null;
     Future<ReplyVerdict?> evaluate([double? score]) {
       if (sample.text.length <= _inlineLimit) {
         return Future.value(_evaluate(sample, id, avatar, score: score));
@@ -428,6 +499,7 @@ class ReplyFilters extends ChangeNotifier {
         options: options,
         shared: options.usesShared && shared.contains(sample.uid),
         officialAccount: _flagged(sample.uid),
+        persona: _persona(sample.uid),
         remembered:
             options.has(.remember) &&
             memory.known(sample.uid, id, _now, options.memoryDays),

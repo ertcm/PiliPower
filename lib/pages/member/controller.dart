@@ -77,13 +77,14 @@ class MemberController extends CommonDataController<SpaceData, SpaceData?>
   bool customHandleResponse(bool isRefresh, Success<SpaceData> response) {
     final data = response.response;
     final card = data.card;
-    if (!isClosed &&
-        card?.prInfo != null &&
-        identical(account, Accounts.main)) {
+    if (!isClosed && card != null && identical(account, Accounts.main)) {
       ReplyFilters.instance.observeProfile(
         mid,
-        card?.mid,
-        card?.prInfo?.content,
+        card.mid,
+        card.prInfo?.content,
+        name: card.name,
+        bio: card.sign,
+        hasNotice: card.prInfo != null,
       );
     }
     username = card?.name ?? '';

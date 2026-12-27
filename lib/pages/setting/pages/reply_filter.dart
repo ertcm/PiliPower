@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:PiliPlus/pages/setting/pages/reply_filter_edit.dart';
+import 'package:PiliPlus/pages/setting/pages/persona_details.dart';
+import 'package:PiliPlus/utils/reply_filter/account_notice.dart';
 import 'package:PiliPlus/utils/reply_filter/controller.dart';
 import 'package:PiliPlus/utils/reply_filter/detector.dart';
 import 'package:PiliPlus/utils/reply_filter/options.dart';
@@ -261,9 +263,9 @@ class _ReplyFilterPageState extends State<ReplyFilterPage> {
           secondary: const Icon(Icons.auto_awesome_outlined),
           subtitle: Text(
             o.enabled
-                ? '${o.mode.label} · ${o.action.label}${o.lookupAccounts ? "\n自动核对 B 站主页提示" : ""}'
-                : o.has(.officialAccount) && o.has(.checkProfiles)
-                ? '开启后按 UID 向 B 站核对作者提示，可在识别规则中关闭'
+                ? '${o.mode.label} · ${o.action.label}${o.lookupAccounts ? "\n自动核对公开主页" : ""}'
+                : o.autoProfiles
+                ? '开启后按 UID 向 B 站查询公开主页，可在识别规则中关闭'
                 : '关闭时保留配置，原有关键词屏蔽仍然生效',
           ),
           value: o.enabled,
@@ -358,7 +360,7 @@ class _ReplyFilterPageState extends State<ReplyFilterPage> {
       ]),
       _title('隐私与重置'),
       _note(
-        '正文在本机判断。核对主页时只用作者 UID 向 B 站读取公开提示，不携带登录凭据，不上传评论。手动标记不会触发 B 站拉黑。设置备份包含自定义词库、手动名单和头像特征，不含模型文件和推断记录。',
+        '本机分析评论和 AI 人设。自动核对和指定 UID 查询只按 UID 向 B 站读取公开主页，不携带登录凭据，不上传评论。简介和重复句式的判断只在内存中保留。手动标记不会触发 B 站拉黑。设置备份包含自定义词库、手动名单和头像特征，不含模型文件和推断记录。',
       ),
       ListTile(
         leading: const Icon(Icons.restore_rounded),
@@ -391,24 +393,35 @@ class _ReplyFilterPageState extends State<ReplyFilterPage> {
         'B 站疑似 AI 账号',
         '按官方提示处理评论。真人名单和保护项优先，个人签名不算依据',
       ),
-      if (o.has(.officialAccount)) ...[
+    ]),
+    _title('PiliPower 本地判断'),
+    _box([
+      _toggle(.persona, 'AI 人设账号识别', '结合简介自述、昵称和已启用的头像样本判断。仅凭自述最多标记，三种模式都适用'),
+      if (o.has(.persona)) ...[
+        _toggle(.personaHistory, '比较同一作者的评论', '只比较本次浏览中不同评论的重复长句和角色自称，不保存原文'),
+        _toggle(.personaMarkOnly, '人设仅标记', '即使达到规则阈值也保留正文。其他过滤规则照常生效'),
+      ],
+    ]),
+    if (o.has(.officialAccount) || o.has(.persona)) ...[
+      _title('主页核对'),
+      _box([
         _toggle(
           .checkProfiles,
           '自动核对主页提示',
-          '停止滚动后，按 UID 向 B 站匿名查询可见作者。关闭后仍可使用已访问主页的提示',
+          '停止滚动后，按 UID 向 B 站匿名查询可见作者。关闭后仍可使用已访问主页的信息',
         ),
         if (o.enabled)
           ListTile(
             leading: const Icon(Icons.person_search_outlined),
             title: const Text('核对指定 UID'),
-            subtitle: const Text('只查官方提示，不加入手动名单'),
+            subtitle: const Text('查看依据并试算评论，不会更改名单'),
             onTap: () => showDialog<void>(
               context: context,
               builder: (_) => _AccountLookup(service),
             ),
           ),
-      ],
-    ]),
+      ]),
+    ],
     _title('强度与阈值'),
     _box([
       _wrap([
@@ -447,7 +460,7 @@ class _ReplyFilterPageState extends State<ReplyFilterPage> {
       _toggle(.fish, '鱼灾专项识别', '识别鱼系自称、向主人汇报等特征'),
       _toggle(.templates, 'AI 模板句式', '组合判断句式、用语和排版，降低玩梗、技术讨论的分值'),
       _toggle(.lexicon, '正文特征词库', '作为评分依据，强制屏蔽请用原有关键词屏蔽'),
-      _toggle(.names, '昵称特征', '只匹配评论作者，不匹配正文提到的人'),
+      _toggle(.names, '昵称特征', '只匹配评论作者。关闭后人设识别也不再按昵称加分'),
       _toggle(.level, '等级辅助判断', '低等级单独出现不会导致隐藏'),
       if (o.has(.level))
         _number(
@@ -883,6 +896,11 @@ class _ReplyFilterPageState extends State<ReplyFilterPage> {
           title: const Text('来自 B 站疑似 AI 账号提示'),
           trailing: Text('${s.from(FilterSource.account)}'),
         ),
+        ListTile(
+          dense: true,
+          title: const Text('来自 AI 人设账号识别'),
+          trailing: Text('${s.from(FilterSource.persona)}'),
+        ),
         for (final a in FilterAction.values)
           ListTile(
             dense: true,
@@ -923,8 +941,8 @@ class _ReplyFilterPageState extends State<ReplyFilterPage> {
         ),
         ListTile(
           leading: const Icon(Icons.cleaning_services_outlined),
-          title: const Text('释放推理、头像与主页提示缓存'),
-          subtitle: const Text('保留模型和手动样本。重新浏览时可按设置再次核对主页'),
+          title: const Text('释放推理、头像与主页缓存'),
+          subtitle: const Text('清除主页判断和本次句式比较记录，保留模型与手动样本'),
           onTap: () {
             service.clearReviewCache();
             _toast('已请求释放缓存');
@@ -946,6 +964,7 @@ class _AccountLookup extends StatefulWidget {
 class _AccountLookupState extends State<_AccountLookup> {
   final _input = TextEditingController();
   String? _hint;
+  AccountNotice? _checked;
   bool _busy = false;
 
   @override
@@ -965,17 +984,18 @@ class _AccountLookupState extends State<_AccountLookup> {
     setState(() {
       _busy = true;
       _hint = null;
+      _checked = null;
     });
     final service = widget.service;
     final value = await service.profiles.check(
       uid,
-      () => mounted && service.options.useAccountNotices,
+      () => mounted && service.options.useProfiles,
       manual: true,
     );
     if (!mounted) return;
     setState(() {
       _busy = false;
-      _hint = value.message;
+      _checked = value;
     });
   }
 
@@ -987,7 +1007,7 @@ class _AccountLookupState extends State<_AccountLookup> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('仅核对 B 站公开的账号提示。近期结果会暂存在本机内存，不写入名单。'),
+        const Text('核对公开主页，结果仅在本机暂存，不写入名单。'),
         const SizedBox(height: 12),
         TextField(
           controller: _input,
@@ -998,12 +1018,24 @@ class _AccountLookupState extends State<_AccountLookup> {
           textInputAction: TextInputAction.search,
           decoration: const InputDecoration(labelText: 'UID'),
           onChanged: (_) {
-            if (_hint != null) setState(() => _hint = null);
+            if (_hint != null || _checked != null) {
+              setState(() {
+                _hint = null;
+                _checked = null;
+              });
+            }
           },
           onSubmitted: (_) => _check(),
         ),
         if (_busy) const LinearProgressIndicator(),
         if (_hint != null) Text(_hint!),
+        if (_checked case final notice?)
+          ProfileSummary(
+            service: widget.service,
+            uid: _input.text.trim(),
+            notice: notice,
+            includePreview: true,
+          ),
       ],
     ),
     actions: [

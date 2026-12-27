@@ -9,6 +9,7 @@ import 'package:PiliPlus/http/api.dart';
 import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/utils/app_sign.dart';
 import 'package:PiliPlus/utils/reply_filter/options.dart';
+import 'package:PiliPlus/utils/reply_filter/persona.dart';
 
 enum AccountNotice {
   flagged('B 站主页提示该账号疑似 AI 账号，请注意甄别内容真实性。'),
@@ -62,6 +63,44 @@ abstract final class OfficialAccountNotice {
   }
 }
 
+/// One owner-matched public response, two independent results. Profile
+/// claims are always local heuristics and cannot set the platform flag.
+class ProfileCheck {
+  const ProfileCheck(this.notice, {this.traits, this.hasBio = false});
+  final AccountNotice notice;
+  final PersonaTraits? traits;
+  final bool hasBio;
+
+  bool get affectsReplies => notice == .flagged || traits != null;
+  bool get valid => notice == .flagged || notice == .unmarked || hasBio;
+
+  static ProfileCheck parse(
+    Object? response,
+    String uid, {
+    required bool analyzePersona,
+  }) {
+    final notice = OfficialAccountNotice.parse(response, uid);
+    if (!analyzePersona ||
+        !ReplyFilterOptions.validUid(uid) ||
+        response is! Map ||
+        response['code'] != 0) {
+      return ProfileCheck(notice);
+    }
+    final data = response['data'];
+    final card = data is Map ? data['card'] : null;
+    if (card is! Map || card['mid']?.toString() != uid) {
+      return ProfileCheck(notice);
+    }
+    final sign = card['sign'], name = card['name'];
+    if (sign is! String || sign.length > 512) return ProfileCheck(notice);
+    return ProfileCheck(
+      notice,
+      traits: PersonaRules.analyze(name is String ? name : null, sign),
+      hasBio: true,
+    );
+  }
+}
+
 /// Isolated, anonymous public profile reader. No login interceptor, cookies,
 /// UID list, comment, redirect, installation identifier or retry.
 class PublicSpaceReader {
@@ -108,19 +147,32 @@ class PublicSpaceReader {
     );
   }
 
-  Future<AccountNotice> lookup(String uid) async {
-    if (!ReplyFilterOptions.validUid(uid)) return .unavailable;
+  Future<ProfileCheck> lookup(
+    String uid, {
+    required bool analyzePersona,
+  }) async {
+    if (!ReplyFilterOptions.validUid(uid)) {
+      return const ProfileCheck(.unavailable);
+    }
     final client = _connection();
     try {
-      return await _read(client, uid).timeout(const Duration(seconds: 9));
+      return await _read(
+        client,
+        uid,
+        analyzePersona,
+      ).timeout(const Duration(seconds: 9));
     } catch (_) {
       if (identical(_client, client)) close();
-      return .unavailable;
+      return const ProfileCheck(.unavailable);
     }
   }
 
   static const _maxBytes = 512 * 1024;
-  Future<AccountNotice> _read(HttpClient client, String uid) async {
+  Future<ProfileCheck> _read(
+    HttpClient client,
+    String uid,
+    bool analyzePersona,
+  ) async {
     final request = await client.getUrl(uriFor(uid));
     request.followRedirects = false;
     request.headers
@@ -130,7 +182,9 @@ class PublicSpaceReader {
     final status = response.statusCode;
     if (status != HttpStatus.ok || response.contentLength > _maxBytes) {
       if (identical(_client, client)) close();
-      return const {403, 412, 429}.contains(status) ? .limited : .unavailable;
+      return ProfileCheck(
+        const {403, 412, 429}.contains(status) ? .limited : .unavailable,
+      );
     }
     final sink = BytesBuilder(copy: false);
     await for (final bytes in response) {
@@ -139,13 +193,18 @@ class PublicSpaceReader {
       }
       sink.add(bytes);
     }
-    return _decode(sink.takeBytes(), uid);
+    return _decode(sink.takeBytes(), uid, analyzePersona);
   }
 
-  static Future<AccountNotice> _decode(Uint8List bytes, String uid) async {
-    AccountNotice decode() => OfficialAccountNotice.parse(
+  static Future<ProfileCheck> _decode(
+    Uint8List bytes,
+    String uid,
+    bool analyzePersona,
+  ) async {
+    ProfileCheck decode() => ProfileCheck.parse(
       jsonDecode(utf8.decode(bytes)),
       uid,
+      analyzePersona: analyzePersona,
     );
     if (bytes.length > 32 * 1024) return Isolate.run(decode);
     return decode();

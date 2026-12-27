@@ -4,6 +4,8 @@ import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
     show ReplyInfo;
 import 'package:PiliPlus/pages/setting/pages/reply_filter.dart';
 import 'package:PiliPlus/utils/accounts.dart';
+import 'package:PiliPlus/pages/setting/pages/persona_details.dart';
+import 'package:PiliPlus/utils/reply_filter/account_notice.dart';
 import 'package:PiliPlus/utils/reply_filter/controller.dart';
 import 'package:PiliPlus/utils/reply_filter/detector.dart';
 import 'package:PiliPlus/utils/reply_filter/options.dart';
@@ -64,6 +66,7 @@ class _InsightState extends State<_Insight> {
   int _generation = 0;
   bool _busy = false;
   String? _hint;
+  AccountNotice? _checked;
   String? _collected;
   StreamSubscription<String>? _notice;
 
@@ -124,20 +127,21 @@ class _InsightState extends State<_Insight> {
   );
 
   Future<void> _checkProfile() async {
-    if (_busy || !service.options.useAccountNotices) return;
+    if (_busy || !service.options.useProfiles) return;
     setState(() {
       _busy = true;
       _hint = null;
+      _checked = null;
     });
     final value = await service.profiles.check(
       item.uid,
-      () => mounted && service.options.useAccountNotices,
+      () => mounted && service.options.useProfiles,
       manual: true,
     );
     if (!mounted) return;
     setState(() {
       _busy = false;
-      _hint = value.message;
+      _checked = value;
     });
   }
 
@@ -208,8 +212,8 @@ class _InsightState extends State<_Insight> {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('启用 AI 评论过滤'),
                 subtitle: Text(
-                  o.has(.officialAccount) && o.has(.checkProfiles)
-                      ? '开启后按 UID 向 B 站核对作者提示，可在识别规则中关闭'
+                  o.autoProfiles
+                      ? '开启后按 UID 向 B 站查询公开主页，可在识别规则中关闭'
                       : '关闭时仍可编辑本地名单',
                 ),
                 value: false,
@@ -270,12 +274,16 @@ class _InsightState extends State<_Insight> {
               const SizedBox(height: 8),
               Text('分值表示特征匹配程度，无法证明作者身份。', style: theme.textTheme.bodySmall),
             ],
-            if (valid && o.useAccountNotices && result.source != .account)
+            if (valid &&
+                o.useProfiles &&
+                (result.source != .account || o.usePersonas))
               TextButton.icon(
                 onPressed: _busy ? null : _checkProfile,
                 icon: const Icon(Icons.person_search_outlined),
-                label: const Text('核对主页的疑似 AI 账号提示'),
+                label: const Text('核对作者主页'),
               ),
+            if (_checked case final notice?)
+              ProfileSummary(service: service, uid: item.uid, notice: notice),
             if (o.enabled && widget.id.isNotEmpty)
               TextButton.icon(
                 onPressed: _busy

@@ -28,6 +28,7 @@ import 'package:PiliPlus/pages/member/widget/medal_widget.dart';
 import 'package:PiliPlus/pages/member/widget/profile_layout.dart';
 import 'package:PiliPlus/pages/member_guard/view.dart';
 import 'package:PiliPlus/pages/member_upower_rank/view.dart';
+import 'package:PiliPlus/pages/setting/pages/persona_details.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/app_scheme.dart';
 import 'package:PiliPlus/utils/bili_colors.dart';
@@ -189,6 +190,11 @@ class UserInfoCard extends StatelessWidget {
       if (card.officialVerify?.desc?.isNotEmpty ?? false)
         _buildVerify(colorScheme),
       if (card.sign?.isNotEmpty ?? false) _buildSign(),
+      if (!isOwner && card.mid != null && card.sign?.isNotEmpty == true)
+        PersonaBadge(
+          uid: card.mid!,
+          following: relation > 0 && relation != 128,
+        ),
       ?_buildChargeAndGuard(colorScheme, isPortrait),
       if (card.followingsFollowedUpper?.items?.isNotEmpty ?? false)
         _buildFollowedUp(colorScheme, card.followingsFollowedUpper!),

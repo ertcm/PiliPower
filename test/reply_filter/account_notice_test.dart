@@ -275,7 +275,7 @@ void main() {
       checks = AccountNoticeChecks(
         fetch: (id) {
           log.add(id);
-          return resolve(id);
+          return resolve(id).then(ProfileCheck.new);
         },
         now: () => time,
         delay: Duration.zero,
@@ -412,7 +412,9 @@ void main() {
         now: () => t.binding.clock.now().millisecondsSinceEpoch,
         fetch: (uid) async {
           log.add(uid);
-          return uid == '1' ? transport.future : AccountNotice.unmarked;
+          return ProfileCheck(
+            uid == '1' ? await transport.future : AccountNotice.unmarked,
+          );
         },
       );
       try {

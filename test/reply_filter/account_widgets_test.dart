@@ -38,7 +38,7 @@ void main() {
         interval: Duration.zero,
         fetch: (s) {
           calls.add(s);
-          return fetch(s);
+          return fetch(s).then(ProfileCheck.new);
         },
       ),
     );
@@ -316,12 +316,13 @@ void main() {
       expect(calls, isEmpty);
       final pending = Completer<AccountNotice>();
       fetch = (_) => pending.future;
-      await save(t, _on.withFlag(.protectUp, false));
+      await save(t, _on.withFlag(.protectUp, false).withFlag(.persona, false));
       await step(t);
       expect(calls, ['42']);
       await save(t, filters.options.withFlag(.officialAccount, false));
       pending.complete(AccountNotice.flagged);
       await t.pumpAndSettle();
+      expect(calls, ['42']);
       expect(filters.profiles.cached('42'), isNull);
       expect(find.text('正文1'), findsOneWidget);
       expect(find.text(_reason), findsNothing);
@@ -432,6 +433,11 @@ void main() {
       expect(filters.stats.total, 0);
       await t.tap(find.text('关闭'));
       await t.pumpAndSettle();
+      await t.scrollUntilVisible(
+        find.text('B 站疑似 AI 账号'),
+        -250,
+        scrollable: find.byType(Scrollable).first,
+      );
       await Scrollable.ensureVisible(
         t.element(find.text('B 站疑似 AI 账号')),
         alignment: .42,
@@ -443,6 +449,8 @@ void main() {
       });
       await t.pumpAndSettle();
       expect(filters.options.useAccountNotices, isFalse);
+      expect(filters.options.usePersonas, isTrue);
+      expect(filters.options.lookupAccounts, isFalse);
       expect(filters.options.has(.official), isTrue);
     },
   );

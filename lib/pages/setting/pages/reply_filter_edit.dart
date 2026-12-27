@@ -210,12 +210,19 @@ class _EditorState extends State<ReplyFilterEditor> {
 }
 
 class ReplyFilterPreview extends StatefulWidget {
-  const ReplyFilterPreview({super.key, required this.service});
+  const ReplyFilterPreview({super.key, required this.service, this.profileUid});
   final ReplyFilters service;
-  static Future<void> open(BuildContext context, ReplyFilters service) =>
-      Navigator.of(context).push<void>(
-        MaterialPageRoute(builder: (_) => ReplyFilterPreview(service: service)),
-      );
+  final String? profileUid;
+  static Future<void> open(
+    BuildContext context,
+    ReplyFilters service, {
+    String? profileUid,
+  }) => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) =>
+          ReplyFilterPreview(service: service, profileUid: profileUid),
+    ),
+  );
   @override
   State<ReplyFilterPreview> createState() => _PreviewState();
 }
@@ -246,6 +253,7 @@ class _PreviewState extends State<ReplyFilterPreview> {
     FocusScope.of(context).unfocus();
     final service = widget.service;
     final item = ReplySample(
+      uid: widget.profileUid ?? '',
       text: body.text.trim(),
       name: author.text.trim(),
       level: level,
@@ -261,7 +269,10 @@ class _PreviewState extends State<ReplyFilterPreview> {
       result = null;
     });
     try {
-      final finalValue = await service.preview(item);
+      final finalValue = await service.preview(
+        item,
+        withProfile: widget.profileUid != null,
+      );
       if (mounted && ticket == gen) setState(() => result = finalValue);
     } finally {
       if (mounted && ticket == gen) setState(() => pending = false);
@@ -282,55 +293,75 @@ class _PreviewState extends State<ReplyFilterPreview> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(18, 6, 18, 36),
           children: [
-            const Text('只在本机试算，不会发送评论、修改名单或写入记忆。样例没有 UID 和头像。'),
+            if (widget.profileUid != null)
+              const Text(
+                '使用刚核对的主页特征模拟普通评论，不读取或发布真实评论。试算不含头像、关注、UP 主或置顶状态，不计入统计。',
+              )
+            else
+              const Text('只在本机试算，不会发送评论、修改名单或写入记忆。样例没有 UID 和头像。'),
             const SizedBox(height: 12),
-            Wrap(
-              spacing: 10,
-              children: [
-                ActionChip(
-                  label: const Text('鱼灾样例'),
-                  onPressed: pending ? null : () => _sample(true),
-                ),
-                ActionChip(
-                  label: const Text('普通样例'),
-                  onPressed: pending ? null : () => _sample(false),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: author,
-                    enabled: !pending,
-                    maxLength: 64,
-                    onChanged: _reset,
-                    decoration: const InputDecoration(
-                      labelText: '昵称（可选）',
-                      counterText: '',
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 18),
-                DropdownButton<int>(
-                  value: level,
-                  items: [
-                    for (var i = -1; i <= 6; i++)
-                      DropdownMenuItem(
-                        value: i,
-                        child: Text(i == -1 ? '未知等级' : 'LV$i'),
-                      ),
-                  ],
-                  onChanged: pending
+            if (widget.profileUid != null)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: ActionChip(
+                  label: const Text('短评样例'),
+                  onPressed: pending
                       ? null
-                      : (v) => setState(() {
-                          level = v ?? -1;
+                      : () => setState(() {
+                          body.text = '谢谢';
                           result = null;
                         }),
                 ),
-              ],
-            ),
+              )
+            else
+              Wrap(
+                spacing: 10,
+                children: [
+                  ActionChip(
+                    label: const Text('鱼灾样例'),
+                    onPressed: pending ? null : () => _sample(true),
+                  ),
+                  ActionChip(
+                    label: const Text('普通样例'),
+                    onPressed: pending ? null : () => _sample(false),
+                  ),
+                ],
+              ),
+            const SizedBox(height: 10),
+            if (widget.profileUid == null)
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: author,
+                      enabled: !pending,
+                      maxLength: 64,
+                      onChanged: _reset,
+                      decoration: const InputDecoration(
+                        labelText: '昵称（可选）',
+                        counterText: '',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 18),
+                  DropdownButton<int>(
+                    value: level,
+                    items: [
+                      for (var i = -1; i <= 6; i++)
+                        DropdownMenuItem(
+                          value: i,
+                          child: Text(i == -1 ? '未知等级' : 'LV$i'),
+                        ),
+                    ],
+                    onChanged: pending
+                        ? null
+                        : (v) => setState(() {
+                            level = v ?? -1;
+                            result = null;
+                          }),
+                  ),
+                ],
+              ),
             const SizedBox(height: 18),
             TextField(
               controller: body,
@@ -349,6 +380,8 @@ class _PreviewState extends State<ReplyFilterPreview> {
               child: Text(
                 pending
                     ? '正在本机识别'
+                    : widget.profileUid != null
+                    ? '本地试算'
                     : service.options.enabled
                     ? '开始识别'
                     : '仅试算，不启用过滤',

@@ -33,6 +33,9 @@ enum ReplyFlag {
   aggressiveAt(false),
   official(true),
   officialAccount(true),
+  persona(true),
+  personaMarkOnly(false),
+  personaHistory(true),
   checkProfiles(true),
   remember(true),
   protectSelf(true),
@@ -123,7 +126,11 @@ class ReplyFilterOptions {
   bool get wholeThread => has(.children) && has(.wholeThread);
   bool get usesShared => enabled && has(.shared);
   bool get useAccountNotices => enabled && has(.officialAccount);
-  bool get lookupAccounts => useAccountNotices && has(.checkProfiles);
+  bool get usePersonas => enabled && has(.persona);
+  bool get useProfiles => useAccountNotices || usePersonas;
+  bool get autoProfiles =>
+      (has(.officialAccount) || has(.persona)) && has(.checkProfiles);
+  bool get lookupAccounts => enabled && autoProfiles;
   LocalMark markOf(String uid) => human.contains(uid)
       ? .human
       : ai.contains(uid)
@@ -206,7 +213,12 @@ class ReplyFilterOptions {
     'long': longText,
     'likes': protectLikes,
     'days': memoryDays,
-    'flags': {for (final e in flags.entries) e.key.name: e.value},
+    'flags': {
+      for (final e in flags.entries) e.key.name: e.value,
+      // Save the independent preference even if the platform rule is off.
+      if (!has(.officialAccount) && !flags.containsKey(ReplyFlag.persona))
+        ReplyFlag.persona.name: has(.persona),
+    },
     'names': names,
     'words': words,
     'ai': ai.toList(),
@@ -269,6 +281,12 @@ class ReplyFilterOptions {
         protectLikes: number('likes', 0, 2000, fallback.protectLikes),
         memoryDays: number('days', 1, 30, fallback.memoryDays),
         flags: {
+          // Previous releases had one profile rule. Respect users who chose
+          // to turn it off and never silently resume their profile requests.
+          if (flags is Map &&
+              flags['officialAccount'] == false &&
+              flags['persona'] is! bool)
+            .persona: false,
           if (flags is Map)
             for (final f in ReplyFlag.values)
               if (flags[f.name] case final bool b) f: b,

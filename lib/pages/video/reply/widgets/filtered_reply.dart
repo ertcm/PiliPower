@@ -72,10 +72,10 @@ class _FilteredReplyState extends State<FilteredReply>
 
   void _bindNotices() {
     unawaited(_notice?.cancel());
-    _notice = !filters.options.useAccountNotices
+    _notice = !filters.options.useProfiles
         ? null
         : filters.profiles.changes.listen((uid) {
-            if (!mounted || !filters.options.useAccountNotices) return;
+            if (!mounted || !filters.options.useProfiles) return;
             if (uid == ReplyKeywords.uid(widget.item) ||
                 filters.options.wholeThread &&
                     widget.item.replies.any(
@@ -172,7 +172,7 @@ class _FilteredReplyState extends State<FilteredReply>
           _visible();
       final item = widget.item;
       void check(ReplyInfo r, bool inline) {
-        if (filters.profiles.cached(ReplyKeywords.uid(r)) != null) return;
+        if (!filters.needsVisibleCheck(ReplyKeywords.uid(r))) return;
         filters.checkVisible(
           sampleFor(r, self: account, up: widget.up, inline: inline),
           _key(r),
@@ -235,7 +235,7 @@ class _FilteredReplyState extends State<FilteredReply>
 
   void _changed() {
     if (!mounted) return;
-    if ((_notice != null) != filters.options.useAccountNotices) _bindNotices();
+    if ((_notice != null) != filters.options.useProfiles) _bindNotices();
     setState(_evaluate);
   }
 

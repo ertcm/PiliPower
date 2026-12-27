@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:PiliPlus/utils/reply_filter/avatar.dart';
 import 'package:PiliPlus/utils/reply_filter/heuristic_scorer.dart';
 import 'package:PiliPlus/utils/reply_filter/options.dart';
+import 'package:PiliPlus/utils/reply_filter/persona.dart';
 
 class ReplySample {
   const ReplySample({
@@ -37,6 +38,7 @@ enum FilterSource {
   shared('共享名单'),
   platform('平台 AI 标签'),
   account('B 站标记 · 疑似 AI 账号'),
+  persona('疑似 AI 人设'),
   fish('疑似鱼灾'),
   template('疑似 AI 评论'),
   mention('正文含 @'),
@@ -132,6 +134,7 @@ abstract final class ReplyDetector {
     bool deferText = false,
     bool shared = false,
     bool officialAccount = false,
+    PersonaEvidence? personaEvidence,
     bool remembered = false,
     AvatarSignals? avatar,
     double? probability,
@@ -179,6 +182,62 @@ abstract final class ReplyDetector {
     // Direct list matches and protected comments above remain immediate.
     if (deferText) return const ReplyVerdict(deferred: true);
 
+    final profile = valid && options.usePersonas ? personaEvidence : null;
+    final checkProfileAvatar =
+        profile != null &&
+        on(.avatar) &&
+        options.avatars.isNotEmpty &&
+        AvatarSignals.thumbnail(item.avatar) != null;
+    final rating = profile?.rate(
+      options,
+      familiarAvatar:
+          checkProfileAvatar && avatar?.resembles(options.avatars) == true,
+    );
+    final action = rating?.action(options);
+
+    ReplyVerdict local(PersonaResult result, ReplyVerdict? other) =>
+        ReplyVerdict(
+          source: .persona,
+          action: action,
+          score: result.score,
+          reasons: [
+            ...result.reasons,
+            if (result.reasons.length == 1)
+              '只有简介自述，仅作标记'
+            else if (on(.personaMarkOnly))
+              '已开启人设仅标记'
+            else if (result.score < options.threshold)
+              '未达到规则阈值，仅作标记',
+            '依据来自本地规则，不代表 B 站认定作者在自动发言',
+          ],
+          checkAvatar:
+              (checkProfileAvatar && avatar == null) ||
+              other?.checkAvatar == true,
+          reviewText: other?.reviewText,
+          modelScore: other?.modelScore,
+          learn: other?.learn ?? false,
+        );
+    if (rating != null && action != .mark) return local(rating, null);
+
+    // A weak profile label must not weaken an independent content decision.
+    final content = _content(item, options, remembered, avatar, probability);
+    if (rating == null || (content.hit && content.action != .mark)) {
+      return content;
+    }
+    return local(rating, content);
+  }
+
+  static ReplyVerdict _content(
+    ReplySample item,
+    ReplyFilterOptions options,
+    bool remembered,
+    AvatarSignals? avatar,
+    double? probability,
+  ) {
+    final on = options.has;
+    final valid = ReplyFilterOptions.validUid(item.uid);
+    ReplyVerdict exact(FilterSource source, String why) =>
+        ReplyVerdict(source: source, action: options.action, reasons: [why]);
     final raw = _clip(item.text.trim(), 4096).replaceFirst(_reply, '').trim();
     final unquoted = raw.replaceAll(_quoted, '“”').trim();
     final mentions = _mention.allMatches(unquoted);
