@@ -77,6 +77,10 @@ class ProfileSummary extends StatelessWidget {
                             ? '评论优先使用 B 站的账号提示。'
                             : account.reasons.length == 1
                             ? '只有简介自述，最多标记。'
+                            : o.has(.personaMarkOnly)
+                            ? '已开启「人设仅标记」，其他过滤规则仍然生效。'
+                            : account.score < o.threshold
+                            ? '未达到规则阈值 ${o.threshold} 分，仅作标记。'
                             : '普通评论按人设规则${account.action(o).label}，保护项优先。',
                     }),
                     const SizedBox(height: 6),

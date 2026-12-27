@@ -289,6 +289,21 @@ void main() {
     },
   );
   testWidgets(
+    'a profile explains why the user action is limited to a label',
+    (t) async {
+      observe();
+      Widget summary() =>
+          ProfileSummary(service: filters, uid: '42', notice: .unmarked);
+      await save(t, _on.copyWith(threshold: 85));
+      await t.pumpWidget(screen([summary()]));
+      expect(find.text('未达到规则阈值 85 分，仅作标记。'), findsOneWidget);
+      await save(t, _on.withFlag(.personaMarkOnly, true));
+      await t.pumpWidget(screen([summary()]));
+      expect(find.textContaining('已开启「人设仅标记」'), findsOneWidget);
+      expect(calls, isEmpty);
+    },
+  );
+  testWidgets(
     'manual lookup reports local and official results separately on a narrow screen',
     (t) async {
       t.view.physicalSize = const Size(330, 660);

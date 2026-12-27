@@ -125,6 +125,60 @@ void main() {
       },
     );
 
+    test('greeting an AI is distinct from speaking as that AI', () {
+      for (final v in const [
+        '你好AI助手',
+        'Hello AI',
+        '你好，AI小猫',
+        'Hello AI助手，你在吗？',
+        '你好AI猫',
+        '嗨，AI小猫在吗',
+        '可爱的AI猫',
+        '会聊天的AI猫',
+        '我是AI猫，不代表自动发言',
+        '我是 AI 猫，真人主理',
+      ]) {
+        expect(PersonaRules.analyze('猫猫AI助手', v), isNull, reason: v);
+      }
+      for (final v in const [
+        '你好，我是一只AI猫',
+        '你好我是AI猫',
+        '我是一名好奇的AI助手',
+        '我是会说话的AI猫',
+        '嗨，AI猫一枚',
+        '一只爱旅行的AI小猫',
+      ]) {
+        expect(PersonaRules.analyze('猫猫AI助手', v), isNotNull, reason: v);
+      }
+    });
+    test('generic media generation, art and product promotions do not identify an account', () {
+      for (final v in const [
+        'AI自动生成',
+        'AI自动生成，真人剪辑',
+        '我的作品由AI自动生成',
+        '本账号由AI自动生成',
+        '本账号里视频均由AI自动生成',
+        '这是一个AI助手，专供测试',
+        '这是AI助手，欢迎下载',
+        '一只我画的AI猫',
+        '一只自己制作的AI猫',
+      ]) {
+        expect(PersonaRules.analyze('猫猫AI助手', v), isNull, reason: v);
+      }
+      for (final v in const [
+        '评论由AI自动生成',
+        '本账号的评论均由AI自动生成',
+        '所有回复均由人工智能自动生成',
+        '本号由 AI 自动互动',
+        '本账号由大模型自动运营',
+      ]) {
+        expect(
+          PersonaRules.analyze('测试', v)?.claim,
+          PersonaClaim.automatic,
+          reason: v,
+        );
+      }
+    });
     test('no false self-claims from quotes, jokes or negative assertions', () {
       for (final v in const [
         '我不是AI猫',

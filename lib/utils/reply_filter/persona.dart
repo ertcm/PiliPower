@@ -44,26 +44,29 @@ abstract final class PersonaRules {
   );
   static final _human = RegExp(
     r'(?:不(?:是|属于|属于一个)|并非|非|拒绝|假装|扮演|cos|冒充|模仿)(?:一[只个颗条名枚])?(?:ai|智能体|机器人|人工智能)|'
-    r'(?:纯|均为|全是|由)?真人(?:运营|回复|发言|打字|在用|账号|博主|配音|出镜|手打)|'
+    r'(?:纯|均为|全是|由)?真人(?:运营|回复|发言|打字|在用|账号|博主|配音|出镜|手打|主理|管理|剪辑)|'
     r'(?:自己|人工|本人)(?:手动)?(?:回复|运营|发言|打字)|(?:我是|本人是|纯)真人|'
-    r'非自动回复|不自动回复|人类(?:运营|手打|回复|扮演)|'
+    r'(?:非|不|不代表|没有)自动(?:回复|发言|评论|运营)|人类(?:运营|手打|回复|扮演)|'
     r'(?:(?:我|本人)是|纯)人类|(?:开玩笑|开个玩笑|纯属玩笑|只是玩梗|只是人设)',
   );
   static final _professional = RegExp(
     r'(?:ai|人工智能|大模型|语言模型|智能体|机器人)(?:应用|算法|技术|内容|工具|产品|智能体|助手|相关)?'
     r'(?:工程师|开发|研究|教师|老师|教育|课程|讲师|教授|专业|从业|爱好|同学|博士|学生|学者|博主|up主|创业|创始人|设计|训练师|程序员|咨询|评测|测评|教程|科普|探索者|学习|教学|媒体|团队|工作室|公司|实验室|导师|作者|行业|绘画|画师|剪辑|摄影|创作|作品|建模|艺术家|画家|实习|求职|写作|小说|爱好者)|'
     r'(?:分享|讲解|研究|测评|教授|学习|开发|专注|专攻)(?:有关|各种|关于)?(?:ai|人工智能|机器人|大模型)(?:技术|应用|工具|知识|课程|绘画)?|'
-    r'使用教程|教学视频|使用指南|工具推荐|软件下载|下载地址|体验地址|产品介绍|评测分享',
+    r'使用教程|教学视频|使用指南|工具推荐|软件下载|下载地址|体验地址|产品介绍|评测分享|'
+    r'(?:欢迎|免费|点击|扫码)(?:下载|安装|试用)|下载(?:使用|链接)|专供测试|'
+    r'(?:我|本人|自己|作者)(?:画|制作|设计|开发|生成|创作|养|做)(?:出来)?的(?:ai|人工智能|机器人)',
   );
   static final _lead = RegExp(
     r'^(?:(?:大家好|你好|嗨|hi|hello)[!！~～,，]*)?'
-    r'(?:(?:我是|我叫|我就是|我是一名|我是你的|这里是|本号是|本账号是|本人是|作为|你的|这是)(?:你的|一名)?)?'
-    r'(?:(?:一[只颗棵枚条台位个名头朵团块杯粒匹串根]|一个来自)[\u4e00-\u9fff]{0,10}?的|一[只颗棵枚条台位个名头朵团块杯粒匹串根])?'
-    r'(?:会聊天的|可爱的|有点笨的|专属的?|虚拟的?)?',
+    r'(?<speaker>(?:我是|我叫|我就是|这里是|本号是|本账号是|本人是|作为|这是)(?:你的)?|你的)?'
+    r'(?<unit>一[只颗棵枚条台位个名头朵团块杯粒匹串根](?:[\u4e00-\u9fff]{0,10}?的)?)?'
+    r'(?:会聊天的|会说话的|会思考的|可爱的|有点笨的|专属的?|虚拟的?)?',
   );
   static final _auto = RegExp(
-    r'^(?:本(?:账号|号|人|帐号|账号的评论)|所有评论|评论|回复)?'
-    r'(?:均|全部|是)?(?:由|来自)?(?:ai|人工智能|大模型|语言模型|智能体)(?:全)?自动(?:回复|评论|运营|发言|互动|生成)(?:$|[（(])',
+    r'^(?:本(?:账号|号|人|帐号)(?:的)?)?(?:(?:所有|全部)?(?<scope>评论|回复|发言|留言|互动))?'
+    r'(?:均|全部|是)?(?:由|来自)?(?:ai|人工智能|大模型|语言模型|智能体)(?:全)?自动'
+    r'(?<activity>回复|评论|运营|发言|互动|生成)(?:$|[（(])',
   );
   static final _assistant = RegExp(
     r'^(?:(?:ai|人工智能)(?:聊天|对话|陪伴|评论区|评论|语言|数字|桌面|私人|个人|专属|小|回复)?(?:助手|助理|机器人|智能体|伙伴|管家|客服|伴侣|数字人|虚拟人|虚拟偶像|虚拟角色|主播|偶像|角色|精灵|搭子|生命体|agent|bot)|'
@@ -124,15 +127,24 @@ abstract final class PersonaRules {
     for (var i = 0; i < parts.length; i++) {
       if (i > 0 && !_greeting.hasMatch(parts.first)) break;
       final part = parts[i];
-      if (_auto.hasMatch(part)) {
+      // “AI 自动生成” can describe an image or a video. Require an
+      // explicit reply scope for generation claims.
+      final automatic = _auto.firstMatch(part);
+      if (automatic != null &&
+          (automatic.namedGroup('activity') != '生成' ||
+              automatic.namedGroup('scope') != null)) {
         return (
           claim: PersonaClaim.automatic,
           role: '',
           nameMatch: _byName.hasMatch(alias),
         );
       }
-      final tail = part.replaceFirst(_lead, '');
-      if (_identity.hasMatch(tail) && tail != part) {
+      // A greeting or an adjective alone is not a self-reference.
+      final lead = _lead.firstMatch(part)!;
+      final identified =
+          lead.namedGroup('speaker') != null || lead.namedGroup('unit') != null;
+      final tail = part.substring(lead.end);
+      if (identified && _identity.hasMatch(tail)) {
         return (
           claim: PersonaClaim.identity,
           role: '',
@@ -142,7 +154,7 @@ abstract final class PersonaRules {
       bool selfClaim(Match match) {
         final rest = tail.substring(match.end);
         return _boundary.hasMatch(rest) &&
-            (tail != part || _postfix.hasMatch(rest));
+            (identified || _postfix.hasMatch(rest));
       }
 
       final role = _role.firstMatch(tail);
