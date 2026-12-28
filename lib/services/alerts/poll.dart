@@ -1,4 +1,8 @@
 import 'dart:async';
+
+import 'package:PiliPlus/utils/app_sign.dart';
+import 'package:PiliPlus/utils/id_utils.dart';
+
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -11,6 +15,7 @@ import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/services/alerts/policy.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/wbi_sign.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
@@ -62,6 +67,64 @@ final class AlertAccounts {
       _file.existsSync() &&
       await _file.length() == _bytes.length &&
       listEquals(await _file.readAsBytes(), _bytes);
+
+  // Open byte snapshots, never acquire a lock on the foreground app's boxes.
+  // Read filters only when a recommendation is actually due.
+  Future<RecommendationRules> rules() async {
+    Future<T> readBox<T>(String name, T Function(Box<dynamic>?) read) async {
+      final file = File.fromUri(_file.parent.uri.resolve('$name.hive'));
+      if (!file.existsSync()) return read(null);
+      if (await file.length() > 8 * 1024 * 1024) {
+        throw const _FeedError('本地筛选数据过大，已跳过推荐');
+      }
+      final snapshot = await Hive.openBox<dynamic>(
+        'alert_$name',
+        bytes: await file.readAsBytes(),
+        crashRecovery: false,
+      );
+      try {
+        return read(snapshot);
+      } finally {
+        await snapshot.close();
+      }
+    }
+
+    final blocked = await readBox('localcache', (box) {
+      final ids = box?.get(LocalCacheKey.blackMids);
+      return ids is Iterable ? ids.whereType<int>().toSet() : <int>{};
+    });
+    final played = await readBox(
+      'watchprogress',
+      (box) => <int>{
+        if (box != null)
+          for (final key in box.keys)
+            if (box.get(key) case final int ms when ms > 0)
+              ?int.tryParse('$key'),
+      },
+    );
+    return readBox('setting', (box) {
+      int limit(String key) => int.tryParse('${box?.get(key)}') ?? 0;
+      final pattern = box?.get(SettingBoxKey.banWordForRecommend);
+      return RecommendationRules(
+        blocked: blocked,
+        desktop: box?.get(SettingBoxKey.rcmdSource) == 2,
+        appSource: switch (box?.get(SettingBoxKey.rcmdSource)) {
+          0 => true,
+          1 || 2 => false,
+          _ => box?.get(SettingBoxKey.appRcmd) != false,
+        },
+        played: played,
+        blockedTitle: pattern is String && pattern.isNotEmpty
+            ? RegExp(pattern, caseSensitive: false)
+            : null,
+        minSeconds: limit(SettingBoxKey.minDurationForRcmd),
+        minViews: limit(SettingBoxKey.minPlayForRcmd),
+        minLikePercent: limit(SettingBoxKey.minLikeRatioForRecommend),
+        exemptFollowed:
+            box?.get(SettingBoxKey.exemptFilterForFollowed) != false,
+      );
+    });
+  }
 }
 
 class _FeedError implements Exception {
@@ -70,7 +133,16 @@ class _FeedError implements Exception {
 }
 
 final class AlertFeeds {
-  AlertFeeds(this.accounts);
+  AlertFeeds(this.accounts, this.args, this.scope);
+  final JsonMap args;
+  final String scope;
+  String source = '', cache = '';
+  int scanned = 0;
+  LoginAccount? get selected => switch (args['role']) {
+    1 => accounts.main,
+    2 => null,
+    _ => accounts.recommend,
+  };
   final AlertAccounts accounts;
   final _client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 6)
@@ -82,10 +154,18 @@ final class AlertFeeds {
     Map<String, Object> params,
     LoginAccount? account,
   ) async {
-    final uri = Uri.parse(
-      '${HttpString.apiBaseUrl}$path',
-    ).replace(queryParameters: params.map((k, v) => MapEntry(k, v.toString())));
-    if (uri.scheme != 'https' || uri.host != 'api.bilibili.com') {
+    final app = path == Api.recommendListApp;
+    final uri = app
+        ? Uri.parse(path).replace(
+            queryParameters: params.map((k, v) => MapEntry(k, v.toString())),
+          )
+        : Uri.parse(
+            '${HttpString.apiBaseUrl}$path',
+          ).replace(
+            queryParameters: params.map((k, v) => MapEntry(k, v.toString())),
+          );
+    if (uri.scheme != 'https' ||
+        uri.host != (app ? 'app.bilibili.com' : 'api.bilibili.com')) {
       throw const _FeedError('请求地址不可用');
     }
     final request = await _client.getUrl(uri);
@@ -94,7 +174,10 @@ final class AlertFeeds {
       ..set('Accept', 'application/json')
       ..set('Referer', 'https://www.bilibili.com/')
       ..set('Origin', 'https://www.bilibili.com');
-    if (account != null) {
+    if (app) {
+      request.headers.set('User-Agent', Constants.userAgent);
+      if (account != null) request.headers.set('buvid', account.buvid);
+    } else if (account != null) {
       final cookies = await account.cookieJar.loadForRequest(uri);
       request.cookies.addAll(
         cookies.where(
@@ -133,40 +216,217 @@ final class AlertFeeds {
     return data;
   }
 
-  Future<List<FeedNotice>> updates(bool posts) async {
-    if (accounts.main == null) throw const _FeedError('请先登录主账号');
-    final data = await _get(Api.followDynamic, {
-      'type': posts ? 'all' : 'video',
-      'features': Constants.dynFeatures,
-    }, accounts.main);
-    final items = data['items'];
-    if (items is! List) throw const _FeedError('未取得关注列表');
-    return [for (final row in items) ?FeedNotice.fromFollow(row, posts: posts)];
+  Future<Uint8List?> thumbnail(String value) async {
+    final url = Uri.tryParse(value.startsWith('//') ? 'https:$value' : value);
+    if (url == null ||
+        !const {'https', 'http'}.contains(url.scheme) ||
+        !url.host.endsWith('.hdslb.com') ||
+        url.userInfo.isNotEmpty ||
+        url.hasPort) {
+      return null;
+    }
+    final req = await _client.getUrl(
+      Uri.https(url.host, '${url.path}@320w_180h_1c.webp'),
+    );
+    req.followRedirects = false;
+    final res = await req.close();
+    if (res.statusCode != 200 ||
+        res.headers.contentType?.primaryType != 'image') {
+      return null;
+    }
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in res) {
+      if (bytes.length + chunk.length > 120000) return null;
+      bytes.add(chunk);
+    }
+    return bytes.takeBytes();
   }
 
-  Future<List<FeedNotice>> recommendations() async {
-    final account = accounts.recommend;
-    final nav = await _get(Api.userInfo, {}, account);
+  Future<List<FeedNotice>> updates(bool posts) async {
+    if (accounts.main == null) throw const _FeedError('请先登录主账号');
+    final cursor = AlertHistory.restore(
+      args['history'] as String? ?? '',
+      scope,
+      DateTime.now().millisecondsSinceEpoch ~/ 1000,
+    );
+    final out = <FeedNotice>[];
+    final offsets = <String>{};
+    var offset = '';
+    for (var page = 0; page < 3; page++) {
+      final data = await _get(Api.followDynamic, {
+        'type': posts ? 'all' : 'video',
+        'features': Constants.dynFeatures,
+        if (offset.isNotEmpty) 'offset': offset,
+      }, accounts.main);
+      final items = data['items'];
+      if (items is! List) throw const _FeedError('未取得关注列表');
+      out.addAll([
+        for (final row in items) ?FeedNotice.fromFollow(row, posts: posts),
+      ]);
+      offset = data['offset']?.toString() ?? '';
+      if (cursor.since == 0 ||
+          args['resetFollow'] == true ||
+          data['has_more'] != true ||
+          offset.isEmpty ||
+          !offsets.add(offset) ||
+          out.any((e) => e.published < cursor.since - 180)) {
+        break;
+      }
+    }
+    return out;
+  }
+
+  Future<String> mixin() async {
+    final saved = cache.isEmpty ? args['wbi'] as String? ?? '' : cache;
+    final parts = saved.split(':');
+    if (parts.length == 2 && RegExp(r'^[a-zA-Z0-9]{32}$').hasMatch(parts[1])) {
+      final age =
+          DateTime.now().millisecondsSinceEpoch -
+          (int.tryParse(parts.first) ?? 0);
+      if (age >= 0 && age < 1800000) return parts.last;
+    }
+    final nav = await _get(Api.userInfo, {}, selected);
     final urls = nav['wbi_img'];
     String key(String field) =>
         Uri.parse(urls[field] as String).pathSegments.last.split('.').first;
+    final value = WbiSign.getMixinKey(key('img_url') + key('sub_url'));
+    cache = '${DateTime.now().millisecondsSinceEpoch}:$value';
+    return value;
+  }
+
+  Future<List<FeedNotice>> recommendations() async {
+    final rules = await accounts.rules();
+    source = 'Web';
+    if (args['source'] == 1 || args['source'] != 2 && rules.appSource) {
+      try {
+        final cards = await appCards(rules).timeout(const Duration(seconds: 6));
+        source = 'App';
+        return cards;
+      } catch (_) {
+        source = 'App 不可用，改用 Web';
+      }
+    }
+    return webCards(rules);
+  }
+
+  Future<List<FeedNotice>> appCards(RecommendationRules rules) async {
     final params = <String, Object>{
-      'version': 1,
-      'feed_version': 'V8',
-      'homepage_ver': 1,
-      'ps': 12,
-      'fresh_idx': 1,
-      'brush': 1,
-      'fresh_type': 4,
+      'build': 8430300,
+      'c_locale': 'zh_CN',
+      'channel': 'master',
+      'column': 2,
+      'device': 'phone',
+      'device_name': 'android',
+      'device_type': 0,
+      'disable_rcmd': 0,
+      'flush': 8,
+      'fnval': 976,
+      'fnver': 0,
+      'force_host': 2, //使用https
+      'fourk': 1,
+      'guidance': 1,
+      'https_url_req': 1,
+      'idx': 0,
+      'mobi_app': 'android_i',
+      'network': 'wifi',
+      'platform': 'android',
+      'player_net': 1,
+      'pull': 'true',
+      'qn': 32,
+      'recsys_mode': 0,
+      's_locale': 'zh_CN',
+      'splash_id': '',
+      'statistics': Constants.statisticsApp,
+      'voice_balance': 0,
     };
-    WbiSign.encWbi(
-      params,
-      WbiSign.getMixinKey(key('img_url') + key('sub_url')),
+
+    final access = selected?.accessKey;
+    if (selected != null && (access == null || access.isEmpty)) {
+      throw const _FeedError('无 App 登录态');
+    }
+    if (access != null) params['access_key'] = access;
+    AppSign.appSign(params);
+    final rows = (await _get(Api.recommendListApp, params, selected))['items'];
+    if (rows is! List) throw const FormatException();
+    final cards = <JsonMap>[];
+    for (final row in rows.whereType<Map>()) {
+      if (row['card_goto'] != 'av' ||
+          row['ad_info'] != null ||
+          row['is_ad'] == 1 ||
+          row['is_ad'] == true) {
+        continue;
+      }
+      final aid = int.tryParse(
+        (row['player_args']?['aid'] ?? row['param']).toString(),
+      );
+      final bv =
+          row['bvid'] ?? (aid != null && aid > 0 ? IdUtils.av2bv(aid) : null);
+      if (bv is! String || !RegExp(r'^BV[a-zA-Z0-9]{10}$').hasMatch(bv)) {
+        continue;
+      }
+      cards.add({
+        'bvid': bv,
+        'rcmd_reason': row['rcmd_reason'] ?? row['rcmd_reason_style'],
+        'is_viewed': row['is_viewed'],
+        'progress': row['progress'] ?? row['player_args']?['progress'],
+        'is_followed': row['is_followed'] ?? row['is_follow'],
+      });
+      if (cards.length == 4) break;
+    }
+    if (cards.isEmpty) throw const FormatException();
+    final mix = await mixin();
+    final resolved = await Future.wait(
+      cards.map((card) async {
+        final query = <String, Object>{'bvid': card['bvid']};
+        WbiSign.encWbi(query, mix);
+        final info = await _get(Api.videoIntro, query, selected);
+        if (info['bvid'] != card['bvid'] || info['pubdate'] is! int) {
+          throw const FormatException();
+        }
+        return FeedNotice.fromRecommendation({
+          ...info,
+          ...card,
+          'goto': 'av',
+        }, rules: rules);
+      }),
     );
-    final data = await _get(Api.recommendListWeb, params, account);
+    scanned = cards.length;
+    return resolved.whereType<FeedNotice>().toList();
+  }
+
+  Future<List<FeedNotice>> webCards(RecommendationRules rules) async {
+    final desktop = rules.desktop && args['source'] == 0;
+    if (desktop) source = '桌面端';
+    final params = desktop
+        ? <String, Object>{
+            'plat': 1,
+            'feed_version': 'V1',
+            'ps': 30,
+            'fresh_idx': 0,
+            'fresh_type': 0,
+            'x_num': 3,
+            'y_num': 4,
+            'pc_wx_install': 0,
+            'pc_wx_gm_install': 0,
+          }
+        : <String, Object>{
+            'version': 1,
+            'feed_version': 'V8',
+            'homepage_ver': 1,
+            'ps': 24,
+            'fresh_idx': 1,
+            'brush': 1,
+            'fresh_type': 4,
+          };
+    WbiSign.encWbi(params, await mixin());
+    final data = await _get(Api.recommendListWeb, params, selected);
     final items = data['item'];
     if (items is! List) throw const _FeedError('未取得推荐');
-    return [for (final row in items) ?FeedNotice.fromRecommendation(row)];
+    scanned = items.length;
+    return [
+      for (final row in items.take(24))
+        ?FeedNotice.fromRecommendation(row, rules: rules),
+    ];
   }
 }
 
@@ -194,17 +454,34 @@ abstract final class AlertPoll {
     final accounts = await AlertAccounts.read(
       File(args['accountPath'] as String),
     );
-    final feeds = AlertFeeds(accounts);
+    final scope = accounts.scope;
+    final feeds = AlertFeeds(accounts, args, scope);
     try {
       final result = await collect(
         args,
-        scope: accounts.scope,
+        scope: scope,
         now: DateTime.now().millisecondsSinceEpoch ~/ 1000,
         updates: feeds.updates,
         recommendations: feeds.recommendations,
       );
       if (!await accounts.unchanged()) {
         return {'summary': '账号已变更，下次重新检查'};
+      }
+      result['sourceInfo'] = feeds.source.isEmpty
+          ? ''
+          : '来源 ${feeds.source} · 原始候选 ${feeds.scanned}';
+      result['wbi'] = feeds.cache;
+      if (args['preview'] != true &&
+          args['cover'] == true &&
+          result['notices'] is List) {
+        for (final row in result['notices'] as List) {
+          if (row['follow'] == true) continue;
+          try {
+            row['image'] = await feeds
+                .thumbnail(row['cover'])
+                .timeout(const Duration(seconds: 2));
+          } catch (_) {}
+        }
       }
       return result;
     } finally {
@@ -223,8 +500,9 @@ abstract final class AlertPoll {
       args['history'] as String? ?? '',
       scope,
       now,
-    );
+    )..configure(args);
     final hours = (args['hours'] as int? ?? 12).clamp(1, 72);
+    final daily = (args['daily'] as int? ?? 0).clamp(0, 2);
     if (args['resetFollow'] == true) cursor.since = 0;
     final sent = <JsonMap>[];
     final status = <String>[];
@@ -236,17 +514,18 @@ abstract final class AlertPoll {
         return await get().timeout(const Duration(seconds: 11));
       } on _FeedError catch (e) {
         status.add('$label · ${e.reason}');
+      } on TimeoutException {
+        status.add('$label请求超时');
+      } on SocketException {
+        status.add('$label网络不可用');
       } catch (_) {
         status.add('$label检查失败');
       }
       return null;
     }
 
-    // Start requests together, but give an upload priority over a duplicate
-    // recommendation regardless of which endpoint returns first.
-    final requested =
-        args['recommend'] == true && cursor.recommendationDue(now, hours);
-    final rec = requested ? fetch('推荐', recommendations) : null;
+    // Check follows first. A new upload can defer the recommendation without
+    // making a feed request or consuming a selection window.
     if (args['follow'] == true) {
       final items = await fetch('关注', () => updates(args['posts'] == true));
       if (items != null) {
@@ -262,23 +541,36 @@ abstract final class AlertPoll {
         sent.addAll(fresh.map((e) => e.payload(follow: true)));
       }
     }
-    if (rec != null) {
-      final items = await rec;
+    final followHistory = cursor.encode();
+    final preview = args['preview'] == true;
+    final defer = preview ? null : cursor.deferReason(now, hours, daily);
+
+    if (args['recommend'] == true && defer == null) {
+      final items = await fetch('推荐', recommendations);
       if (items != null) {
-        final pick = cursor.recommend(items, now, hours);
+        final pick = cursor.recommend(
+          items,
+          now,
+          hours,
+          daily: daily,
+          preview: preview,
+          followsEnabled: args['follow'] == true,
+        );
         if (pick != null) {
           sent.add(pick.payload(follow: false));
           status.add('推荐 1 条');
         } else {
-          status.add('暂无新推荐');
+          status.add(daily > 0 ? '本时段没有合适的视频' : '暂无新推荐');
         }
       }
     } else if (args['recommend'] == true) {
-      status.add('推荐未到提醒时间');
+      status.add(defer!);
     }
     return {
       'summary': status.join('  ·  '),
-      'history': cursor.encode(),
+      'history': preview ? followHistory : cursor.encode(),
+      'followHistory': followHistory,
+      'diagnostic': cursor.diagnostic,
       'notices': sent,
       'primed': cursor.since > 0,
     };

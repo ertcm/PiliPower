@@ -51,6 +51,7 @@
         <meta-data
             android:name="io.flutter.embedding.android.EnableImpeller"
             android:value="false" />
+        <receiver android:name=".PowerAlertAction" android:exported="false" />
         <service
             android:name=".PowerAlertJob"
             android:exported="true"

@@ -6,6 +6,8 @@ import 'package:PiliPlus/common/widgets/view_safe_area.dart';
 import 'package:PiliPlus/grpc/dyn.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/msg.dart';
+import 'package:PiliPlus/http/user.dart';
+import 'package:PiliPlus/services/alerts/bridge.dart';
 import 'package:PiliPlus/models/common/dynamic/dynamic_badge_mode.dart';
 import 'package:PiliPlus/models/common/home_tab_type.dart';
 import 'package:PiliPlus/models/common/msg/msg_unread_type.dart';
@@ -14,6 +16,7 @@ import 'package:PiliPlus/pages/dynamics/controller.dart';
 import 'package:PiliPlus/pages/home/controller.dart';
 import 'package:PiliPlus/pages/mine/view.dart';
 import 'package:PiliPlus/services/account_service.dart';
+import 'package:PiliPlus/utils/app_scheme.dart';
 import 'package:PiliPlus/utils/extension/get_ext.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -74,6 +77,57 @@ class MainController extends GetxController
   @override
   void onInit() {
     super.onInit();
+    AlertBridge.listen((key) async {
+      if (isClosed || Get.context == null) return;
+      if (key.contains(',')) {
+        final entries = (await AlertBridge.status())['entries'] as List;
+        if (isClosed || Get.context == null) return;
+        final selected = await showDialog<String>(
+          context: Get.context!,
+          builder: (ctx) => SimpleDialog(
+            title: const Text('关注 UP 更新'),
+            children: [
+              for (final row
+                  in entries
+                      .whereType<Map>()
+                      .where((row) => key.split(',').contains(row['key']))
+                      .take(3))
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(ctx, row['key']),
+                  child: Text('${row["author"]} · ${row["text"]}'),
+                ),
+            ],
+          ),
+        );
+        if (selected != null) {
+          await PiliScheme.routePushFromUrl(
+            selected.startsWith('BV')
+                ? 'https://www.bilibili.com/video/$selected'
+                : 'https://t.bilibili.com/$selected',
+          );
+        }
+        return;
+      }
+      if (!RegExp(r'^BV[a-zA-Z0-9]{10}$').hasMatch(key)) return;
+      final ok = await showDialog<bool>(
+        context: Get.context!,
+        builder: (ctx) => AlertDialog(
+          title: const Text('加入稍后再看？'),
+          content: Text('将 $key 加入当前主账号的稍后再看列表。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('加入'),
+            ),
+          ],
+        ),
+      );
+      if (ok == true) await UserHttp.toViewLater(bvid: key);
+    });
     if (Constants.hasRepository && Pref.autoUpdate) {
       Update.checkUpdate();
     }

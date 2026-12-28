@@ -143,9 +143,18 @@ class _AboutPageState extends State<AboutPage> {
                       : () => Utils.copyText(currentVersion),
                   title: const Text('当前版本'),
                   leading: const Icon(Icons.commit_outlined),
-                  trailing: Text(
-                    currentVersion,
-                    style: subTitleStyle,
+                  trailing: ValueListenableBuilder<bool>(
+                    valueListenable: Update.checking,
+                    child: Text(currentVersion, style: subTitleStyle),
+                    builder: (context, checking, version) => checking
+                        ? const SizedBox.square(
+                            dimension: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              semanticsLabel: '正在检查更新',
+                            ),
+                          )
+                        : version!,
                   ),
                 ),
                 ListTile(

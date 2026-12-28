@@ -49,6 +49,29 @@ void main() {
     expect(next.main, isNull);
     expect(next.recommend?.mid, 777);
   });
+  test(
+    'selection uses local filter snapshots without locking open boxes',
+    () async {
+      final settings = await Hive.openBox('setting');
+      final cache = await Hive.openBox('localCache');
+      final progress = await Hive.openBox<int>('watchProgress');
+      await settings.putAll({
+        'minDurationForRcmd': 90,
+        'banWordForRecommend': 'demo',
+      });
+      await cache.put('blackMids', <int>{123});
+      await progress.putAll({'345': 1200, '456': 0});
+      await Future.wait([settings.flush(), cache.flush(), progress.flush()]);
+      final snapshot = await AlertAccounts.read(file);
+      final rules = await snapshot.rules();
+      expect(rules.blocked, {123});
+      expect(rules.played, {345});
+      expect(rules.blockedTitle?.hasMatch('Demo'), isTrue);
+      expect(rules.minSeconds, 90);
+      expect(settings.isOpen && cache.isOpen && progress.isOpen, isTrue);
+      expect(await snapshot.unchanged(), isTrue);
+    },
+  );
   test('guest check quietly skips authenticated endpoints', () async {
     await live.clear();
     await live.flush();

@@ -1,3 +1,6 @@
+import 'package:PiliPlus/http/user.dart';
+import 'package:PiliPlus/models/common/account_type.dart';
+import 'package:PiliPlus/utils/app_scheme.dart';
 import 'package:PiliPlus/services/alerts/bridge.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/permission_handler.dart';
@@ -117,6 +120,74 @@ class _AlertSettingsPageState extends State<AlertSettingsPage>
     }
   }
 
+  Widget _choice(String title, String key, Map<int, String> labels) => ListTile(
+    title: Text(title),
+    trailing: DropdownButton<int>(
+      value: _state?[key],
+      items: [
+        for (final e in labels.entries)
+          DropdownMenuItem(value: e.key, child: Text(e.value)),
+      ],
+      onChanged: _busy ? null : (v) => _act(key, v),
+    ),
+  );
+
+  void _open(String key) {
+    if (key.isEmpty) return;
+    PiliScheme.routePushFromUrl(
+      key.startsWith('BV')
+          ? 'https://www.bilibili.com/video/$key'
+          : 'https://t.bilibili.com/$key',
+    );
+  }
+
+  Widget _history(Map<String, dynamic> data) {
+    final rows = (data['entries'] as List? ?? []).whereType<Map>().toList();
+    final blocked = data['blocked'] as Map? ?? {};
+    final clicked = data['clickCount'] ?? 0;
+    final ignored = data['dismissCount'] ?? 0;
+    return ExpansionTile(
+      title: const Text('通知记录与反馈'),
+      subtitle: Text('内容 ${rows.length} 条 · 通知点击 $clicked 次 · 划掉 $ignored 次'),
+      children: [
+        for (final e in blocked.entries)
+          ListTile(
+            title: Text('已屏蔽推荐 · ${e.value}'),
+            trailing: TextButton(
+              onPressed: _busy ? null : () => _act('unmute', e.key),
+              child: const Text('恢复'),
+            ),
+          ),
+        if ((data['ignored'] ?? 0) > 0)
+          ListTile(
+            title: Text('不感兴趣 · ${data["ignored"]} 条'),
+            trailing: TextButton(
+              onPressed: _busy ? null : () => _act('forget', true),
+              child: const Text('清除反馈'),
+            ),
+          ),
+        const ListTile(
+          subtitle: Text('仅保存在本机，最多记录 50 条。反馈只影响本机推荐，不会取关或拉黑。清除反馈仍保留近期去重记录。'),
+        ),
+        for (final row in rows)
+          ListTile(
+            title: Text(row['text']),
+            subtitle: Text(
+              '${DateTime.fromMillisecondsSinceEpoch(int.parse(row["time"])).toString().substring(5, 16)} · ${row["type"]} · ${row["action"]}',
+            ),
+            onTap: () => _open(row['key']),
+            trailing: row['key'].startsWith('BV')
+                ? IconButton(
+                    tooltip: '加入主账号稍后再看',
+                    icon: const Icon(Icons.watch_later_outlined),
+                    onPressed: () => UserHttp.toViewLater(bvid: row['key']),
+                  )
+                : null,
+          ),
+      ],
+    );
+  }
+
   Widget _options(String title, String field, List<int> values, String unit) =>
       Padding(
         padding: const EdgeInsets.fromLTRB(18, 12, 18, 8),
@@ -165,12 +236,25 @@ class _AlertSettingsPageState extends State<AlertSettingsPage>
     final follow = data['follow'] == true, rec = data['recommend'] == true;
     final enabled = follow || rec;
     final allowed = data['allowed'] == true;
+    final daily = data['daily'] as int? ?? 1;
     final checked = data['checkedAt'] as int? ?? 0;
     final last = checked == 0
         ? '尚未检查'
         : DateTime.fromMillisecondsSinceEpoch(checked)
               .toString()
               .substring(0, 16);
+    final account = Accounts.get(AccountType.recommend);
+    final role = data['role'];
+    final who = role == 2
+        ? '匿名'
+        : role == 1
+        ? (Accounts.main.isLogin ? '主账号' : '匿名')
+        : !account.isLogin
+        ? '匿名'
+        : account == Accounts.main
+        ? '主账号'
+        : '其他账号';
+    final noon = data['noon'] ?? 11, evening = data['evening'] ?? 18;
     final theme = Theme.of(context);
     return ListView(
       padding: const EdgeInsets.only(bottom: 32),
@@ -209,25 +293,109 @@ class _AlertSettingsPageState extends State<AlertSettingsPage>
           ),
         SwitchListTile(
           title: const Text('推荐视频'),
-          subtitle: const Text('从首页推荐中挑选一条未提醒过的视频，点通知直接打开'),
+          subtitle: const Text('从 B 站首页推荐里选片，沿用首页过滤设置，跳过有本机播放进度的视频'),
           value: rec,
           onChanged: _busy ? null : (v) => _act('recommend', v),
         ),
-        if (rec) _options('推荐间隔', 'hours', const [3, 6, 12, 24], '小时'),
+        if (rec) ...[
+          _choice('推荐身份 · $who', 'role', const {
+            0: '跟随推荐账号',
+            1: '主账号',
+            2: '匿名',
+          }),
+          _choice('推荐来源', 'source', const {0: '跟随首页', 1: 'App 优先', 2: 'Web'}),
+          _choice('投稿时间', 'ageDays', const {
+            1: '近 24 小时',
+            3: '近 3 天',
+            7: '近 7 天',
+            14: '近 14 天',
+          }),
+          SwitchListTile(
+            title: const Text('显示推荐封面'),
+            subtitle: const Text('检查时额外下载缩略图'),
+            value: data['cover'] == true,
+            onChanged: _busy ? null : (v) => _act('cover', v),
+          ),
+          if (daily == 2)
+            _options('午间开始（持续 3 小时）', 'noon', const [8, 9, 10, 11, 12], '点'),
+          if (daily > 0)
+            _options('晚间开始（持续 4 小时）', 'evening', const [
+              16,
+              17,
+              18,
+              19,
+              20,
+            ], '点'),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 8, 18, 4),
+            child: Column(
+              crossAxisAlignment: .start,
+              children: [
+                Text('推荐频率', style: theme.textTheme.titleSmall),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final entry in const [
+                      (1, '每天最多 1 条'),
+                      (2, '每天最多 2 条'),
+                      (0, '固定间隔'),
+                    ])
+                      ChoiceChip(
+                        label: Text(entry.$2),
+                        selected: daily == entry.$1,
+                        onSelected: _busy
+                            ? null
+                            : (selected) {
+                                if (selected) _act('daily', entry.$1);
+                              },
+                      ),
+                  ],
+                ),
+                Text(
+                  switch (daily) {
+                        1 => '仅在 $evening:00–${evening + 4}:00 精选一次。',
+                        2 =>
+                          '$noon:00–${noon + 3}:00、$evening:00–${evening + 4}:00 各精选一次。',
+                        _ => '按上次推荐时间计算，夜间也可能收到提醒。',
+                      } +
+                      (daily == 0
+                          ? ''
+                          : '同一作者间隔 48 小时。刚收到关注提醒时推迟半小时，没有合适的就不发。'),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+          if (daily == 0)
+            _options('推荐最短间隔', 'hours', const [3, 6, 12, 24], '小时'),
+        ],
         if (enabled)
           _options('后台检查间隔', 'minutes', const [15, 30, 60, 120, 360], '分钟'),
         const Divider(),
         if (enabled)
           ListTile(
-            title: Text(data['scheduled'] == true ? '后台检查已安排' : '后台检查未安排'),
+            title: Text(data['scheduled'] == true ? '系统定时检查已安排' : '系统定时检查未安排'),
             subtitle: Text(
               [last, if (data['summary'] != '') data['summary']].join('\n'),
             ),
             trailing: TextButton(
               onPressed: _busy ? null : () => _act('check'),
-              child: const Text('立即检查'),
+              child: const Text('检查预览'),
             ),
           ),
+        if (enabled)
+          const ListTile(subtitle: Text('预览不限制时段，不发通知，不占每日额度。应用在前台时不弹出新提醒。')),
+        if (rec && (data['detail'] ?? '') != '')
+          ListTile(
+            title: Text(data['detail']),
+            subtitle: Text(
+              (data['previewText'] ?? '') == ''
+                  ? '最近一次选片统计'
+                  : '预览 · ${data["previewText"]}',
+            ),
+            onTap: () => _open(data['previewKey'] ?? ''),
+          ),
+        _history(data),
         ListTile(
           title: const Text('发送测试通知'),
           subtitle: const Text('只测试本机通知中心，不会发布动态或联系其他人'),
@@ -251,7 +419,7 @@ class _AlertSettingsPageState extends State<AlertSettingsPage>
         Padding(
           padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
           child: Text(
-            '本机定期联网检查，错过检查会在下次打开应用时补查。若提醒延迟，请在 ColorOS 的应用电池管理中允许后台活动，检查自启动和 Thanox 等后台限制。强行停止后需重新打开应用。',
+            '直接从 B 站获取更新，无需安装官方客户端。由 Android 定期唤醒本机检查，不是厂商云推送。省电策略可能延迟提醒，错过的精选时段不补发。ColorOS 请允许后台活动和自启动。强行停止后需重新打开应用。',
             style: theme.textTheme.bodySmall,
           ),
         ),

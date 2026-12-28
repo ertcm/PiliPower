@@ -5,6 +5,25 @@ import 'package:flutter/services.dart';
 abstract final class AlertBridge {
   static const _channel = MethodChannel('pilipower/alerts');
 
+  static void listen(Future<void> Function(String) confirm) {
+    if (!Platform.isAndroid) return;
+    Future<void> drain() async {
+      try {
+        final key = await _channel.invokeMethod<String>('later');
+        if (key != null && key.isNotEmpty) {
+          await confirm(key);
+        }
+      } catch (_) {
+        // Older platform builds do not support notification actions.
+      }
+    }
+
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'ready') await drain();
+    });
+    Future<void>.delayed(const Duration(milliseconds: 500), drain);
+  }
+
   static Future<Map<String, dynamic>> status([
     String method = 'state',
     Map<String, dynamic>? settings,

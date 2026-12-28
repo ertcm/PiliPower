@@ -2,43 +2,43 @@ import 'dart:io' show Platform;
 
 import 'package:PiliPlus/build_config.dart';
 import 'package:PiliPlus/common/constants.dart';
-import 'package:PiliPlus/http/browser_ua.dart';
-import 'package:PiliPlus/http/init.dart';
-import 'package:PiliPlus/utils/accounts/account.dart';
+import 'package:PiliPlus/http/proxy.dart';
+import 'package:PiliPlus/utils/github_release.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:device_info_plus/device_info_plus.dart';
-import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart'
+    show ValueListenable, ValueNotifier, kDebugMode;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:material_ui/material_ui.dart';
 
 abstract final class Update {
+  static final _checking = ValueNotifier(false);
+  static ValueListenable<bool> get checking => _checking;
+  static bool _manual = false;
+
   // 检查更新
   static Future<void> checkUpdate([bool isAuto = true]) async {
     if (!Constants.hasRepository) {
       if (!isAuto) SmartDialog.showToast('PiliPower 本地构建，尚未配置更新源');
       return;
     }
-    if (kDebugMode) return;
+    if (kDebugMode && isAuto) return;
+    if (!isAuto) _manual = true;
+    if (_checking.value) return;
+    _checking.value = true;
     try {
-      final res = await Request().get(
-        'https://api.github.com/repos/${Constants.repository}/releases/latest',
-        options: Options(
-          headers: {'user-agent': BrowserUa.mob},
-          extra: {'account': const NoAccount()},
-        ),
-      );
-      final data = res.data;
-      if (data is! Map || data['tag_name'] is! String) {
-        if (!isAuto) {
-          SmartDialog.showToast('检查更新失败，GitHub接口未返回数据，请检查网络');
-        }
-        return;
-      }
-      if (!isNewerRelease(data['tag_name'], BuildConfig.versionName)) {
-        if (!isAuto) {
+      final data = await GithubReleaseClient(
+        Constants.repository,
+        proxy: Pref.enableSystemProxy
+            ? parseHttpProxy(Pref.systemProxyHost, Pref.systemProxyPort)
+            : null,
+      ).latest();
+      final manual = _manual;
+      if (!isNewerRelease(data.tag, BuildConfig.versionName)) {
+        if (manual) {
           SmartDialog.showToast('已是最新版本');
         }
       } else {
@@ -59,26 +59,26 @@ abstract final class Update {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '${data['tag_name']}',
+                        data.tag,
                         style: const TextStyle(fontSize: 20),
                       ),
                       const SizedBox(height: 8),
-                      Text('${data['body']}'),
-                      TextButton(
-                        onPressed: () => PageUtils.launchURL(
-                          '${Constants.sourceCodeUrl}/commits/main',
+                      Text(data.notes),
+                      if (data.assets.isNotEmpty)
+                        TextButton(
+                          onPressed: () =>
+                              PageUtils.launchURL(data.page.toString()),
+                          child: Text(
+                            '查看完整更新说明',
+                            style: TextStyle(color: colorScheme.primary),
+                          ),
                         ),
-                        child: Text(
-                          "点此查看完整更新(即commit)内容",
-                          style: TextStyle(color: colorScheme.primary),
-                        ),
-                      ),
                     ],
                   ),
                 ),
               ),
               actions: [
-                if (isAuto)
+                if (!manual)
                   TextButton(
                     onPressed: () {
                       SmartDialog.dismiss();
@@ -96,7 +96,9 @@ abstract final class Update {
                     style: TextStyle(color: colorScheme.outline),
                   ),
                 ),
-                if (Platform.isWindows) ...[
+                if (data.assets.isEmpty)
+                  downloadBtn('打开发布页')
+                else if (Platform.isWindows) ...[
                   downloadBtn('zip', ext: 'zip'),
                   downloadBtn('exe', ext: 'exe'),
                 ] else if (Platform.isLinux) ...[
@@ -110,64 +112,47 @@ abstract final class Update {
           },
         );
       }
+    } on ReleaseError catch (e) {
+      if (_manual) SmartDialog.showToast(e.message);
     } catch (e) {
-      if (!isAuto) SmartDialog.showToast('检查更新失败，请稍后重试');
-      if (kDebugMode) debugPrint('failed to check update: $e');
+      if (_manual) SmartDialog.showToast('检查更新失败，请稍后重试');
+      if (kDebugMode) debugPrint('failed to check update: ${e.runtimeType}');
+    } finally {
+      _manual = false;
+      _checking.value = false;
     }
   }
 
-  static bool isNewerRelease(String tag, String current) {
-    final pattern = RegExp(r'^v?(\d+)\.(\d+)\.(\d+)$');
-    final next = pattern.firstMatch(tag);
-    final installed = pattern.firstMatch(current);
-    if (next == null || installed == null) return false;
-    for (int i = 1; i <= 3; i++) {
-      final diff = int.parse(next[i]!) - int.parse(installed[i]!);
-      if (diff != 0) return diff > 0;
-    }
-    return false;
-  }
+  static bool isNewerRelease(String tag, String current) =>
+      newerStableRelease(tag, current);
 
   // 下载适用于当前系统的安装包
-  static Future<void> onDownload(Map data, {String? ext}) async {
+  static Future<void> onDownload(GithubRelease data, {String? ext}) async {
     if (!Constants.hasRepository) return;
     SmartDialog.dismiss();
     try {
-      void download(String plat) {
-        if (data['assets'].isNotEmpty) {
-          for (Map<String, dynamic> i in data['assets']) {
-            final String name = i['name'];
-            if (name.contains(plat) &&
-                (ext == null || ext.isEmpty ? true : name.endsWith(ext))) {
-              PageUtils.launchURL(i['browser_download_url']);
-              return;
-            }
+      if (data.assets.isNotEmpty) {
+        var platform = Platform.operatingSystem;
+        if (Platform.isAndroid) {
+          final apk = data.androidApk();
+          if (apk != null) {
+            PageUtils.launchURL(apk);
+            return;
           }
-          throw UnsupportedError('platform not found: $plat');
+          platform = (await DeviceInfoPlugin().androidInfo).supportedAbis.first;
+          ext = '.apk';
         }
-      }
-
-      if (Platform.isAndroid) {
-        final version = (data['tag_name'] as String).replaceFirst(
-          RegExp('^v'),
-          '',
-        );
-        for (final asset in data['assets'] as List) {
-          if (asset['name'] == 'PiliPower-$version.apk') {
-            PageUtils.launchURL(asset['browser_download_url']);
+        for (final item in data.assets.entries) {
+          if (item.key.contains(platform) &&
+              (ext == null || item.key.endsWith(ext))) {
+            PageUtils.launchURL(item.value);
             return;
           }
         }
-        // 获取设备信息
-        AndroidDeviceInfo androidInfo = await DeviceInfoPlugin().androidInfo;
-        // [arm64-v8a]
-        download(androidInfo.supportedAbis.first);
-      } else {
-        download(Platform.operatingSystem);
       }
     } catch (e) {
-      if (kDebugMode) debugPrint('download error: $e');
-      PageUtils.launchURL('${Constants.sourceCodeUrl}/releases/latest');
+      if (kDebugMode) debugPrint('download error: ${e.runtimeType}');
     }
+    PageUtils.launchURL(data.page.toString());
   }
 }

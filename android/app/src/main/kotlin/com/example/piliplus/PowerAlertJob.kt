@@ -17,6 +17,7 @@ class PowerAlertJob : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         if (!getSystemService(UserManager::class.java).isUserUnlocked) return false
+        if (!PowerAlerts(applicationContext).shouldCheck()) return false
         current = params
         PowerAlertTask.start(applicationContext) {
             if (current === params) {
@@ -37,18 +38,18 @@ class PowerAlertJob : JobService() {
 }
 
 /** Coalesces a manual check and a scheduled check. Each run owns its engine. */
-internal class PowerAlertTask private constructor(private val app: Context) {
+internal class PowerAlertTask private constructor(private val app: Context, private val manual: Boolean) {
     companion object {
         private val handler = Handler(Looper.getMainLooper())
         private var active: PowerAlertTask? = null
 
-        fun start(context: Context, done: () -> Unit) {
+        fun start(context: Context, manual: Boolean = false, done: () -> Unit) {
             val prior = active
             if (prior != null) {
-                prior.callbacks.add(done)
+                if (manual && !prior.manual) prior.callbacks.add { start(context,true,done) } else prior.callbacks.add(done)
                 return
             }
-            val task = PowerAlertTask(context.applicationContext)
+            val task = PowerAlertTask(context.applicationContext,manual)
             active = task
             task.callbacks.add(done)
             handler.post { task.begin() }
@@ -66,7 +67,7 @@ internal class PowerAlertTask private constructor(private val app: Context) {
     private fun begin() {
         if (active !== this) return
         try {
-            val args = alerts.taskArgs() ?: return finish(null)
+            val args = alerts.taskArgs(manual) ?: return finish(null)
             handler.postDelayed(timeout, 35_000)
             val loader = FlutterInjector.instance().flutterLoader()
             loader.startInitialization(app)
@@ -104,7 +105,7 @@ internal class PowerAlertTask private constructor(private val app: Context) {
         active = null
         handler.removeCallbacks(timeout)
         try {
-            if (value != null) alerts.accept(value)
+            if (value != null) alerts.accept(value,manual)
         } catch (_: Exception) { /* A later periodic check will retry. */ }
         finally {
             channel?.setMethodCallHandler(null)

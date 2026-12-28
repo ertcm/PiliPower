@@ -92,6 +92,8 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onResume() {
         super.onResume()
+        PowerAlerts.foreground = true
+        alertChannel?.invokeMethod("ready",null)
         resumed = true
         // Defer background work until after the first frame and unlock.
         window.decorView.postDelayed(resumeAlerts, 2500L)
@@ -103,6 +105,7 @@ class MainActivity : AudioServiceActivity() {
         resumed = false
         window.decorView.removeCallbacks(resumeAlerts)
         danmaku?.foreground(Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode)
+        PowerAlerts.foreground = false
         super.onPause()
     }
 
@@ -113,8 +116,15 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        AlertLedger(this).record(intent)
+        super.onNewIntent(intent)
+        alertChannel?.invokeMethod("ready",null)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AlertLedger(this).record(intent)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes.layoutInDisplayCutoutMode =
                 LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
