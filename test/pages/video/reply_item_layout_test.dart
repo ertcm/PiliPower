@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:PiliPlus/common/widgets/pendant_avatar.dart';
+import 'package:PiliPlus/common/widgets/svg/level_icon.dart';
 import 'package:PiliPlus/common/widgets/text_more/text_more.dart';
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart';
 import 'package:PiliPlus/http/init.dart';
@@ -7,6 +9,7 @@ import 'package:PiliPlus/models/common/reply/keyword_rules.dart';
 import 'package:PiliPlus/pages/setting/pages/reply_keywords.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/reply_item_grpc.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/zan_grpc.dart';
+import 'package:PiliPlus/utils/request_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:dio/dio.dart';
 import 'package:fixnum/fixnum.dart';
@@ -46,6 +49,48 @@ void main() {
   });
 
   setUp(() => ReplyKeywords.changes.value = ReplyKeywords());
+
+  testWidgets(
+    'immediate post renders author in the row before any list refresh',
+    (tester) async {
+      const face = 'https://example.org/posted-avatar.jpg';
+      for (final depth in [1, 2]) {
+        final item = RequestUtils.replyCast({
+          'rpid': 120 + depth,
+          'mid': 88,
+          'root': depth == 1 ? 0 : 100,
+          'parent': depth == 1 ? 0 : 108,
+          'ctime': 1700000000,
+          'content': {'message': '刚刚回复'},
+          'member': {
+            'mid': '88',
+            'uname': '即时昵称',
+            'avatar': face,
+            'level_info': {'current_level': 5},
+          },
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ReplyItemGrpc(
+                key: ValueKey(depth),
+                replyItem: item,
+                replyLevel: depth,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('即时昵称'), findsOneWidget);
+        expect(
+          tester.widget<PendantAvatar>(find.byType(PendantAvatar)).url,
+          face,
+        );
+        expect(tester.widget<UserLevel>(find.byType(UserLevel)).level, 5);
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
 
   testWidgets(
     'keyword filter applies immediately to the full row and reply previews',

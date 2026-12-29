@@ -33,7 +33,7 @@ internal class PowerAlerts(private val context: Context) {
 
     private val prefs = context.getSharedPreferences("power.alerts.v1", Context.MODE_PRIVATE)
     private val ledger = AlertLedger(context)
-    private val options get() = mapOf("role" to 0,"source" to 0,"ageDays" to 3,"noon" to 11,"evening" to 18)
+    private val options get() = mapOf("role" to 0,"source" to 0, "recScope" to 0, "followScope" to 0,"ageDays" to 3,"noon" to 11,"evening" to 18)
         .mapValues { prefs.getInt(it.key,it.value) }
     private val nm = context.getSystemService(NotificationManager::class.java)
     private val jobs = context.getSystemService(JobScheduler::class.java)
@@ -174,9 +174,13 @@ internal class PowerAlerts(private val context: Context) {
         val editor = prefs.edit()
         // Newly enabled subscriptions must not replay a backlog. Keep the
         // independent recommendation cooldown across display changes.
-        if (follow != active("follow") || posts != active("posts")) editor.putBoolean("resetFollow", true)
-        if (!follow) removeFollow()
-        if (!recommend) nm.cancel(TAG, 4)
+        val followScopeChanged = args["followScope"] != options["followScope"]
+        val recScopeChanged = args["recScope"] != options["recScope"]
+        if (follow != active("follow") || posts != active("posts") || followScopeChanged)
+            editor.putBoolean("resetFollow", true)
+        if (!follow || followScopeChanged) removeFollow()
+        if (!recommend || recScopeChanged) nm.cancel(TAG, 4)
+        if (recScopeChanged || followScopeChanged) editor.remove("summary").remove("checkedAt")
         if (!follow && !recommend) {
 
             nm.cancel(TAG, 9)
@@ -184,7 +188,7 @@ internal class PowerAlerts(private val context: Context) {
         ledger.update(args)
         for ((name,value) in options) editor.putInt(name,args[name] as? Int ?: value)
         editor.putBoolean("cover",args["cover"] == true)
-        if (args["role"] != options["role"] || args["source"] != options["source"] ||
+        if (recScopeChanged || followScopeChanged || args["role"] != options["role"] || args["source"] != options["source"] ||
             args["ageDays"] != options["ageDays"] || !recommend)
             editor.remove("previewText").remove("previewKey").remove("detail")
         editor.putBoolean("follow", follow).putBoolean("recommend", recommend)

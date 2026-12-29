@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.ImageFormat
+import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.graphics.drawable.GradientDrawable
 import android.hardware.camera2.CameraCaptureSession
@@ -14,6 +15,7 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.hardware.display.DisplayManager
 import android.media.ImageReader
 import android.os.Bundle
 import android.os.Handler
@@ -42,6 +44,15 @@ class LoginScanActivity : Activity(), TextureView.SurfaceTextureListener {
     private var session: CameraCaptureSession? = null
     private var reader: ImageReader? = null
     private var output: Surface? = null
+    private var geometry: ScanGeometry? = null
+    private val displays by lazy { getSystemService(DisplayManager::class.java) }
+    private val rotationListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(id: Int) = Unit
+        override fun onDisplayRemoved(id: Int) = Unit
+        override fun onDisplayChanged(id: Int) {
+            if (preview.display?.displayId == id) updatePreview()
+        }
+    }
     @Volatile private var generation = 0
     private val density by lazy { resources.displayMetrics.density }
     private fun dp(value: Int) = (value * density).toInt()
@@ -69,7 +80,15 @@ class LoginScanActivity : Activity(), TextureView.SurfaceTextureListener {
         layout.addView(title(if (gallery) "正在识别登录二维码" else "扫一扫", 21f))
         preview = TextureView(this).apply { surfaceTextureListener = this@LoginScanActivity }
         if (!gallery) {
-            val holder = FrameLayout(this).apply {
+            // Measure a square before attaching the texture. Resizing it after
+            // setDefaultBufferSize can replace the selected camera buffer size.
+            val holder = object : FrameLayout(this) {
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    val side = minOf(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
+                    val exact = MeasureSpec.makeMeasureSpec(side, MeasureSpec.EXACTLY)
+                    super.onMeasure(exact, exact)
+                }
+            }.apply {
                 addView(preview, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
                 addView(View(context).apply {
                     background = GradientDrawable().apply {
@@ -79,13 +98,7 @@ class LoginScanActivity : Activity(), TextureView.SurfaceTextureListener {
                 }, FrameLayout.LayoutParams(-1, -1))
             }
             val box = FrameLayout(this)
-            box.addView(holder, FrameLayout.LayoutParams(1, 1, Gravity.CENTER))
-            box.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
-                val side = minOf(r - l, b - t).coerceAtLeast(1)
-                if (holder.layoutParams.width != side) {
-                    holder.layoutParams = FrameLayout.LayoutParams(side, side, Gravity.CENTER)
-                }
-            }
+            box.addView(holder, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             layout.addView(box, LinearLayout.LayoutParams(-1, 0, 1f))
             layout.addView(title("将自己设备上的哔哩哔哩登录码放入框内", 15f))
         }
@@ -158,7 +171,19 @@ class LoginScanActivity : Activity(), TextureView.SurfaceTextureListener {
     override fun onResume() {
         super.onResume()
         resumed = true
+        displays.registerDisplayListener(rotationListener, null)
         startCamera()
+    }
+
+    private fun updatePreview() {
+        val turns = preview.display?.rotation ?: Surface.ROTATION_0
+        val fit = geometry?.transform(preview.width, preview.height, turns) ?: return
+        val cx = preview.width / 2f
+        val cy = preview.height / 2f
+        preview.setTransform(Matrix().apply {
+            setScale(fit.scaleX, fit.scaleY, cx, cy)
+            postRotate(fit.rotateDegrees, cx, cy)
+        })
     }
 
     @SuppressLint("MissingPermission")
@@ -186,9 +211,8 @@ class LoginScanActivity : Activity(), TextureView.SurfaceTextureListener {
                 ?: throw IllegalStateException()
             val texture = checkNotNull(preview.surfaceTexture)
             texture.setDefaultBufferSize(size.width, size.height)
-            val side = (preview.parent as View).width.coerceAtLeast(1)
-            val longSide = (side.toFloat() * size.width / size.height).toInt()
-            preview.layoutParams = FrameLayout.LayoutParams(side, longSide, Gravity.CENTER)
+            geometry = ScanGeometry(size.width, size.height, caps.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0)
+            updatePreview()
             val surface = Surface(texture).also { output = it }
             val source = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 2)
             reader = source
@@ -259,6 +283,7 @@ class LoginScanActivity : Activity(), TextureView.SurfaceTextureListener {
     private fun closeCamera() {
         generation++
         opening = false
+        geometry = null
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         session?.close()
         session = null
@@ -272,6 +297,7 @@ class LoginScanActivity : Activity(), TextureView.SurfaceTextureListener {
 
     override fun onPause() {
         resumed = false
+        displays.unregisterDisplayListener(rotationListener)
         closeCamera()
         super.onPause()
     }
@@ -283,7 +309,11 @@ class LoginScanActivity : Activity(), TextureView.SurfaceTextureListener {
     }
 
     override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) = startCamera()
-    override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
+    override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {
+        val stream = geometry ?: return
+        texture.setDefaultBufferSize(stream.width, stream.height)
+        updatePreview()
+    }
     override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
     override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
         closeCamera()

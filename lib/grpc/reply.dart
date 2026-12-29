@@ -195,45 +195,70 @@ abstract final class ReplyGrpc {
     required String? offset,
     bool newest = false,
     Map<Int64, ReplyInfo>? removed,
+    ReplyPageWindow? window,
   }) async {
+    // An anchor requests a window around a *child*. Passing the root itself
+    // would override the newest cursor and silently return the oldest page.
+    final anchor = offset == null && rpid != root ? rpid : 0;
     final res = await GrpcReq.request(
       GrpcUrl.detailList,
       DetailListReq(
         oid: Int64(oid),
         type: Int64(type),
         root: Int64(root),
-        rpid: Int64(rpid),
+        rpid: Int64(anchor),
         scene: DetailListScene.REPLY,
         cursor: ReplyOrder.start(
           reverse: newest,
           detail: true,
           offset: offset,
-          locating: rpid != 0,
+          locating: anchor != 0,
         ),
         mode: mode,
         pagination: offset == null ? null : FeedPagination(offset: offset),
       ),
       DetailListReply.fromBuffer,
     );
-    if (res case Success(:final response) when newest) {
-      if (response.hasRoot() && response.mode != Mode.MAIN_LIST_HOT) {
+    if (res case Success(:final response) when response.hasRoot()) {
+      final replies = response.root.replies;
+      final timeOrder =
+          mode == Mode.MAIN_LIST_TIME && response.mode != Mode.MAIN_LIST_HOT;
+      if (newest && timeOrder) {
         ReplyOrder.reversePage(
-          items: response.root.replies,
+          items: replies,
           cursor: response.ensureCursor(),
           pagination: response.ensurePaginationReply(),
         );
       }
+      replies.removeWhere((item) {
+        if (!needRemoveGrpc(item)) return false;
+        removed?[item.id] = item;
+        return true;
+      });
+      if (timeOrder) ReplyOrder.normalizeTime(replies, newest: newest);
+
+      // A hidden or missing target must not leave a truncated list masquerading
+      // as a full sort. Re-enter at the requested boundary exactly once.
+      final missing = anchor != 0 && !replies.any((e) => e.id == Int64(anchor));
+      if (missing || replies.isEmpty) {
+        final pages = window ?? ReplyPageWindow(offset);
+        final next = response.paginationReply.nextOffset;
+        if (missing || pages.canAdvance(next, end: response.cursor.isEnd)) {
+          return detailList(
+            type: type,
+            oid: oid,
+            root: root,
+            rpid: 0,
+            mode: mode,
+            offset: missing ? null : next,
+            newest: newest,
+            removed: removed,
+            window: pages,
+          );
+        }
+      }
     }
-    return res
-      ..dataOrNull?.root.replies.removeWhere(
-        removed == null
-            ? needRemoveGrpc
-            : (i) {
-                final flag = needRemoveGrpc(i);
-                if (flag) removed[i.id] = i;
-                return flag;
-              },
-      );
+    return res;
   }
 
   static Future<LoadingState<FoldListResp>> foldList({

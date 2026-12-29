@@ -1,8 +1,5 @@
 import 'dart:async';
 
-import 'package:PiliPlus/utils/app_sign.dart';
-import 'package:PiliPlus/utils/id_utils.dart';
-
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -14,6 +11,8 @@ import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/services/alerts/policy.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
+import 'package:PiliPlus/utils/app_sign.dart';
+import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/wbi_sign.dart';
@@ -132,6 +131,43 @@ class _FeedError implements Exception {
   final String reason;
 }
 
+/// Match the server's built-in group, never a user-created namesake.
+/// A row inside this group can have special=0 on the group-list endpoint.
+Future<Set<int>> readSpecialGroup(
+  Object? groups,
+  Future<Object?> Function(int tag, int page, int size) fetch,
+) async {
+  if (groups is! List) throw const _FeedError('未取得关注分组');
+  final group = groups.whereType<Map>().where((e) {
+    final id = int.tryParse('${e["tagid"]}');
+    return id != null && id < 0 && (e['name'] == '特别关注' || e['name'] == '特別關注');
+  }).firstOrNull;
+  if (group == null) throw const _FeedError('找不到特别关注分组');
+  final tag = int.parse('${group["tagid"]}');
+  final count = int.tryParse('${group["count"]}');
+  const size = 20;
+  final ids = <int>{};
+  if (count == 0) return ids;
+  for (var page = 1; page <= 10; page++) {
+    final rows = await fetch(tag, page, size);
+    if (rows == null || rows is List && rows.isEmpty) break;
+    if (rows is! List) throw const _FeedError('特别关注列表格式异常');
+    final before = ids.length;
+    for (final row in rows.whereType<Map>()) {
+      final id = int.tryParse(row['mid'].toString());
+      if (id != null && id > 0) ids.add(id);
+    }
+    if (count != null && ids.length > count) {
+      throw const _FeedError('名单有变化，请重新检查');
+    }
+    if (ids.length == count || ids.length == before || rows.length < size) {
+      break;
+    }
+  }
+  if (count != null && ids.length < count) throw const _FeedError('特别关注名单不完整');
+  return ids;
+}
+
 final class AlertFeeds {
   AlertFeeds(this.accounts, this.args, this.scope);
   final JsonMap args;
@@ -149,7 +185,36 @@ final class AlertFeeds {
     ..userAgent = BrowserUa.pc;
   void close() => _client.close(force: true);
 
+  final _groups = <int, Future<Set<int>>>{};
+  Future<Set<int>> _special(LoginAccount account) async {
+    final ids = await _groups.putIfAbsent(
+      account.mid,
+      () async => readSpecialGroup(
+        await _data(Api.followUpTag, {}, account),
+        (tag, page, size) => _data(Api.followUpGroup, {
+          'tagid': tag,
+          'mid': account.mid,
+          'pn': page,
+          'ps': size,
+          'order_type': '',
+        }, account),
+      ),
+    );
+    if (ids.isEmpty) throw const _FeedError('暂无特别关注');
+    return ids;
+  }
+
   Future<JsonMap> _get(
+    String path,
+    Map<String, Object> params,
+    LoginAccount? account,
+  ) async {
+    final data = await _data(path, params, account);
+    if (data is! JsonMap) throw const _FeedError('返回数据异常');
+    return data;
+  }
+
+  Future<Object?> _data(
     String path,
     Map<String, Object> params,
     LoginAccount? account,
@@ -212,7 +277,7 @@ final class AlertFeeds {
       return data;
     }
     if (raw['code'] == -101) throw const _FeedError('请重新登录');
-    if (raw['code'] != 0 || data is! JsonMap) throw const _FeedError('服务暂不可用');
+    if (raw['code'] != 0) throw const _FeedError('服务暂不可用');
     return data;
   }
 
@@ -249,31 +314,135 @@ final class AlertFeeds {
       scope,
       DateTime.now().millisecondsSinceEpoch ~/ 1000,
     );
+    final main = accounts.main!;
+    final group = args['followScope'] == 1 ? await _special(main) : null;
+    return _dynamics(
+      main,
+      posts: posts,
+      group: group,
+      since: args['resetFollow'] == true ? 0 : cursor.since,
+    );
+  }
+
+  // A poll may check follows and recommendations for the same account.
+  // Reuse identical pages for that run only, never across accounts or jobs.
+  final _pages = <(int, int?, bool, String), Future<JsonMap>>{};
+
+  Future<List<FeedNotice>> _dynamics(
+    LoginAccount account, {
+    required bool posts,
+    Set<int>? group,
+    required int since,
+  }) async {
     final out = <FeedNotice>[];
     final offsets = <String>{};
+    final host = group?.length == 1 ? group!.single : null;
     var offset = '';
     for (var page = 0; page < 3; page++) {
-      final data = await _get(Api.followDynamic, {
-        'type': posts ? 'all' : 'video',
-        'features': Constants.dynFeatures,
-        if (offset.isNotEmpty) 'offset': offset,
-      }, accounts.main);
+      final data = await _pages.putIfAbsent(
+        (account.mid, host, host == null && posts, offset),
+        () => _get(Api.followDynamic, {
+          if (host != null)
+            'host_mid': host
+          else
+            'type': posts ? 'all' : 'video',
+          'features': Constants.dynFeatures,
+          if (offset.isNotEmpty) 'offset': offset,
+        }, account),
+      );
       final items = data['items'];
       if (items is! List) throw const _FeedError('未取得关注列表');
-      out.addAll([
-        for (final row in items) ?FeedNotice.fromFollow(row, posts: posts),
-      ]);
+      for (final row in items) {
+        final card = FeedNotice.fromFollow(
+          row,
+          posts: posts,
+          onlyAuthors: group,
+        );
+        if (card != null) out.add(card);
+      }
       offset = data['offset']?.toString() ?? '';
-      if (cursor.since == 0 ||
-          args['resetFollow'] == true ||
+      if (since == 0 ||
           data['has_more'] != true ||
           offset.isEmpty ||
           !offsets.add(offset) ||
-          out.any((e) => e.published < cursor.since - 180)) {
+          out.any((e) => e.published < since - 180)) {
         break;
       }
     }
     return out;
+  }
+
+  Future<List<FeedNotice>> _specialPicks(RecommendationRules rules) async {
+    final account = selected;
+    if (account == null) throw const _FeedError('特别关注需要登录推荐账号');
+    final group = await _special(account);
+    final since =
+        DateTime.now().millisecondsSinceEpoch ~/ 1000 -
+        (args['ageDays'] as int? ?? 3).clamp(1, 30) * 86400;
+    final feed = await _dynamics(
+      account,
+      posts: false,
+      group: group,
+      since: since,
+    );
+    scanned = feed.length;
+    final history = AlertHistory.restore(
+      args['history'] as String? ?? '',
+      scope,
+      DateTime.now().millisecondsSinceEpoch ~/ 1000,
+    )..configure(args);
+    final ids = <String>{};
+    final candidates = feed
+        .where(
+          (card) =>
+              card.published >= since &&
+              !rules.blocked.contains(card.mid) &&
+              !history.recent.containsKey(card.key) &&
+              !history.posted.contains(card.key) &&
+              !history.muted.contains(card.mid.toString()) &&
+              !history.disliked.contains(card.key) &&
+              ids.add(card.key),
+        )
+        .take(4)
+        .toList();
+    if (candidates.isEmpty) return [];
+    final mix = await mixin();
+    // Verify the actual owner (collabs and reposts can have a different uploader)
+    // and obtain the CID for the existing local playback filter.
+    var resolved = 0;
+    final results = await Future.wait(
+      candidates.map((card) async {
+        final JsonMap info;
+        try {
+          info = await _videoInfo(card.key, mix);
+          resolved++;
+        } on Exception {
+          // A single removed or inaccessible post need not discard the batch.
+          return null;
+        }
+        return FeedNotice.fromRecommendation(
+          {
+            ...info,
+            'goto': 'av',
+            'rcmd_reason': '特别关注 · ${card.author}',
+          },
+          rules: rules,
+          specialAuthor: card.mid,
+        );
+      }),
+    );
+    if (resolved == 0) throw const _FeedError('特别关注投稿详情暂不可用');
+    return results.whereType<FeedNotice>().toList();
+  }
+
+  Future<JsonMap> _videoInfo(String bv, String mix) async {
+    final query = <String, Object>{'bvid': bv};
+    WbiSign.encWbi(query, mix);
+    final info = await _get(Api.videoIntro, query, selected);
+    if (info['bvid'] != bv || info['pubdate'] is! int) {
+      throw const FormatException();
+    }
+    return info;
   }
 
   Future<String> mixin() async {
@@ -296,6 +465,10 @@ final class AlertFeeds {
 
   Future<List<FeedNotice>> recommendations() async {
     final rules = await accounts.rules();
+    if (args['recScope'] == 1) {
+      source = '特别关注';
+      return _specialPicks(rules);
+    }
     source = 'Web';
     if (args['source'] == 1 || args['source'] != 2 && rules.appSource) {
       try {
@@ -377,12 +550,7 @@ final class AlertFeeds {
     final mix = await mixin();
     final resolved = await Future.wait(
       cards.map((card) async {
-        final query = <String, Object>{'bvid': card['bvid']};
-        WbiSign.encWbi(query, mix);
-        final info = await _get(Api.videoIntro, query, selected);
-        if (info['bvid'] != card['bvid'] || info['pubdate'] is! int) {
-          throw const FormatException();
-        }
+        final info = await _videoInfo(card['bvid'] as String, mix);
         return FeedNotice.fromRecommendation({
           ...info,
           ...card,
@@ -554,7 +722,7 @@ abstract final class AlertPoll {
           hours,
           daily: daily,
           preview: preview,
-          followsEnabled: args['follow'] == true,
+          followsEnabled: args['follow'] == true && args['followScope'] != 1,
         );
         if (pick != null) {
           sent.add(pick.payload(follow: false));

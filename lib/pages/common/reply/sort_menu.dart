@@ -5,9 +5,10 @@ import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
 class ReplySortMenu extends StatelessWidget {
-  const ReplySortMenu(this.controller, {super.key});
+  const ReplySortMenu(this.controller, {this.contextLabel, super.key});
 
   final ReplyController<dynamic> controller;
+  final String? contextLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -17,14 +18,14 @@ class ReplySortMenu extends StatelessWidget {
         tooltip: '评论排序',
         items: ReplySortType.enabled,
         value: order,
-        caption: order.descShort,
+        caption: contextLabel ?? order.descShort,
         onSelected: order == .select
             ? null
             : (next) {
                 if (!context.mounted ||
                     controller.isClosed ||
                     controller.isLoading ||
-                    next == order) {
+                    (next == order && contextLabel == null)) {
                   return;
                 }
                 // The panel may be attached to an inherited nested controller.

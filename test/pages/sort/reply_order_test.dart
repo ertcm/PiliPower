@@ -12,6 +12,7 @@ import 'package:PiliPlus/models/common/reply/keyword_rules.dart';
 import 'package:PiliPlus/models/common/reply/reply_sort_type.dart';
 import 'package:PiliPlus/pages/common/reply/reply_controller.dart';
 import 'package:PiliPlus/pages/common/reply/sort_menu.dart';
+import 'package:PiliPlus/pages/video/reply_reply/controller.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:dio/dio.dart';
@@ -51,6 +52,23 @@ class _Replies extends ReplyController<MainListReply> {
 
   @override
   List<ReplyInfo> getDataList(MainListReply data) => data.replies;
+}
+
+class _Detail extends VideoReplyReplyController {
+  _Detail(this.order)
+    : super(
+        hasRoot: true,
+        id: 6,
+        oid: 1,
+        rpid: 100,
+        dialog: null,
+        replyType: 1,
+      );
+  final ReplySortType order;
+  @override
+  ReplySortType get prefSortType => order;
+  @override
+  void jumpToItem(int index) {}
 }
 
 void main() {
@@ -125,7 +143,11 @@ void main() {
             mains.add(req);
             data = mainPage(req).writeToBuffer();
           } else {
-            expect(r.uri.path, GrpcUrl.detailList);
+            // The interceptor can run inside tester.pumpAndSettle. Calling
+            // Flutter's guarded expect there would fail the mock HTTP request.
+            if (r.uri.path != GrpcUrl.detailList) {
+              throw StateError('Unexpected test path: ${r.uri.path}');
+            }
             final req = DetailListReq.fromBuffer(decoded);
             details.add(req);
             data = detailPage(req).writeToBuffer();
@@ -313,6 +335,131 @@ void main() {
       expect(details.last.rpid, Int64(6));
     },
   );
+  test('detail root anchor never overrides the latest edge', () async {
+    await ReplyGrpc.detailList(
+      type: 1,
+      oid: 1,
+      root: 100,
+      rpid: 100,
+      mode: time,
+      offset: null,
+      newest: true,
+    );
+    expect(details.single.rpid, Int64.ZERO);
+    expect(details.single.cursor.prev, Int64(0x7fffffff));
+  });
+
+  test('detail hidden anchor restarts at the boundary, skips hidden page with previous token', () async {
+    ReplyKeywords.changes.value = ReplyKeywords(content: '隐藏');
+    detailPage = (req) => DetailListReply(
+      mode: time,
+      root: ReplyInfo(
+        count: Int64(40),
+        replies: [
+          if (req.rpid != Int64.ZERO) ...[
+            row(6, '隐藏'),
+            row(7),
+          ] else if (req.hasCursor())
+            row(40, '隐藏')
+          else
+            row(20),
+        ],
+      ),
+      cursor: CursorReply(isBegin: req.hasPagination()),
+      paginationReply: FeedPaginationReply(
+        prevOffset: 'towards-old',
+        nextOffset: 'wrong',
+      ),
+    );
+    final page = (await ReplyGrpc.detailList(
+      type: 1,
+      oid: 1,
+      root: 100,
+      rpid: 6,
+      mode: time,
+      offset: null,
+      newest: true,
+    )).data;
+    expect(details.length, 3);
+    expect(details[1].cursor.prev, Int64(0x7fffffff));
+    expect(details.last.pagination.offset, 'towards-old');
+    expect(page.root.replies.single.id, Int64(20));
+  });
+
+  testWidgets(
+    'reselecting a detail order exits a location window and merges pages in time order',
+    (tester) async {
+      detailPage = (req) {
+        final newest = req.hasCursor() || req.pagination.offset == 'older';
+        final anchor = req.rpid != Int64.ZERO;
+        final more = req.hasPagination();
+        return DetailListReply(
+          mode: time,
+          root: ReplyInfo(
+            count: Int64(30),
+            replies: [
+              if (anchor) ...[
+                row(5),
+                row(6),
+                row(7),
+              ] else if (newest) ...[
+                if (more) ...[
+                  row(14),
+                  row(18),
+                  row(16),
+                ] else ...[
+                  row(16),
+                  row(20),
+                ],
+              ] else ...[
+                if (more) ...[row(3), row(4), row(8)] else ...[row(4), row(1)],
+              ],
+            ],
+          ),
+          cursor: CursorReply(isBegin: newest && more, isEnd: !newest && more),
+          paginationReply: FeedPaginationReply(
+            prevOffset: 'older',
+            nextOffset: 'newer',
+          ),
+        );
+      };
+      for (final order in [ReplySortType.time, ReplySortType.oldest]) {
+        final ctr = _Detail(order)..onInit();
+        await tester.pumpAndSettle();
+        expect(ctr.located.value, isTrue);
+        expect(ctr.index.value, 1);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(body: ReplySortMenu(ctr, contextLabel: '定位')),
+          ),
+        );
+        await tester.tap(find.text('定位'));
+        await tester.pumpAndSettle();
+        await tester.tapAt(tester.getCenter(find.text(order.label)));
+        await tester.pumpAndSettle();
+        final newest = order == ReplySortType.time;
+        expect(ctr.located.value, isFalse);
+        expect(ctr.index.value, isNull);
+        expect(details.last.rpid, Int64.ZERO);
+        expect(details.last.hasPagination(), isFalse);
+        expect(details.last.hasCursor(), newest);
+        // Dio runs interceptors on the event queue. Advance the widget
+        // test clock before awaiting the pending page.
+        final more = ctr.onLoadMore();
+        await tester.pumpAndSettle();
+        await more;
+        expect(details.last.pagination.offset, newest ? 'older' : 'newer');
+        expect(ctr.isEnd, isTrue);
+        expect(
+          ctr.loadingState.value.data!.map((e) => e.id.toInt()),
+          newest ? [20, 18, 16, 14] : [1, 3, 4, 8],
+        );
+        await tester.pumpWidget(const SizedBox());
+        ctr.onClose();
+      }
+    },
+  );
+
   test('storage indices and visibility check sort remain compatible', () {
     expect(ReplySortType.time.index, 0);
     expect(ReplySortType.hot.index, 1);

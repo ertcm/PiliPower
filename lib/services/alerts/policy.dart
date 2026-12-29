@@ -1,6 +1,6 @@
-import 'package:crypto/crypto.dart';
-
 import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 
@@ -14,6 +14,7 @@ final class FeedNotice {
     this.published, {
     this.mid = 0,
     this.followed = false,
+    this.special = false,
     this.views = 0,
     this.likes = 0,
     this.reason = '',
@@ -26,6 +27,7 @@ final class FeedNotice {
   final int published;
   final int mid;
   final bool followed;
+  final bool special;
   final int views;
   final int likes;
   final String reason, cover;
@@ -57,13 +59,21 @@ final class FeedNotice {
 
   static int _number(Object? value) => int.tryParse('$value') ?? 0;
 
-  static FeedNotice? fromFollow(Object? raw, {required bool posts}) {
+  static FeedNotice? fromFollow(
+    Object? raw, {
+    required bool posts,
+    Set<int>? onlyAuthors,
+  }) {
     if (raw is! Map || raw['modules'] is! Map) return null;
     final modules = raw['modules'] as Map;
     if (modules['module_ad'] != null || raw['is_top'] == true) return null;
     final user = modules['module_author'];
     final body = modules['module_dynamic'];
     if (user is! Map || body is! Map || user['following'] == false) return null;
+    final mid = _number(user['mid']);
+    if (onlyAuthors != null && (mid <= 0 || !onlyAuthors.contains(mid))) {
+      return null;
+    }
     final name = _text(user['name'], 36);
     final time = _number(user['pub_ts']);
     if (name.isEmpty || time <= 0) return null;
@@ -73,7 +83,14 @@ final class FeedNotice {
       final key = video['bvid'];
       final title = _text(video['title'], 110);
       if (key is! String || !_bv.hasMatch(key) || title.isEmpty) return null;
-      return FeedNotice(key, name, title, time);
+      return FeedNotice(
+        key,
+        name,
+        title,
+        time,
+        mid: mid,
+        special: onlyAuthors != null,
+      );
     }
     const kinds = {
       'DYNAMIC_TYPE_DRAW',
@@ -99,12 +116,20 @@ final class FeedNotice {
           (summary is Map ? summary['text'] : null),
       110,
     );
-    return FeedNotice(id, name, title.isEmpty ? '发布了新动态' : title, time);
+    return FeedNotice(
+      id,
+      name,
+      title.isEmpty ? '发布了新动态' : title,
+      time,
+      mid: mid,
+      special: onlyAuthors != null,
+    );
   }
 
   static FeedNotice? fromRecommendation(
     Object? raw, {
     RecommendationRules rules = const RecommendationRules(),
+    int? specialAuthor,
   }) {
     if (raw is! Map ||
         raw['goto'] != 'av' ||
@@ -123,6 +148,9 @@ final class FeedNotice {
     final author = raw['owner'];
     final name = author is Map ? _text(author['name'], 36) : '';
     final mid = author is Map ? _number(author['mid']) : 0;
+    if (specialAuthor != null && (mid <= 0 || mid != specialAuthor)) {
+      return null;
+    }
     final stat = raw['stat'];
     final views = stat is Map ? _number(stat['view']) : 0;
     final likes = stat is Map ? _number(stat['like']) : 0;
@@ -132,6 +160,7 @@ final class FeedNotice {
         : reason;
     if (const {'已看过', '已观看', '看过', '继续观看'}.contains(label)) return null;
     final followed =
+        specialAuthor != null ||
         raw['is_followed'] == 1 ||
         raw['is_followed'] == true ||
         label == '已关注' ||
@@ -156,6 +185,7 @@ final class FeedNotice {
       _number(raw['pubdate']),
       mid: mid,
       followed: followed,
+      special: specialAuthor != null,
       views: views,
       likes: likes,
       seconds: _number(raw['duration']),
@@ -217,6 +247,10 @@ final class AlertHistory {
   int lastSample = 0;
   int lastAuthor = 0;
   final Set<String> seen;
+  // Priming the follow cursor is not a delivery. Explicit special picks may
+  // include older posts, but must never repeat a delivered follow alert.
+  final posted = <String>{};
+  bool specialPicks = false, specialUpdates = false;
   final recent = <String, int>{};
   final creators = <String, int>{};
   final prints = <String, int>{};
@@ -224,6 +258,8 @@ final class AlertHistory {
   Set<String> muted = {}, disliked = {};
   String diagnostic = '';
   void configure(JsonMap args) {
+    specialPicks = args['recScope'] == 1;
+    specialUpdates = args['followScope'] == 1;
     noonStart = (args['noon'] as int? ?? 11).clamp(8, 12);
     eveningStart = (args['evening'] as int? ?? 18).clamp(16, 20);
     ageDays = (args['ageDays'] as int? ?? 7).clamp(1, 30);
@@ -272,6 +308,13 @@ final class AlertHistory {
             }
           }
 
+          final delivered = data['posted'];
+          if (delivered is List) {
+            result.posted.addAll(delivered.whereType<String>().take(240));
+          } else {
+            // Old versions cannot distinguish a baseline from a delivered alert.
+            result.posted.addAll(result.seen);
+          }
           load('recent', result.recent, 30);
           load('authors', result.creators, 2);
           load('prints', result.prints, 14);
@@ -336,11 +379,13 @@ final class AlertHistory {
     final initial = since == 0;
     final floor = (since - 180).clamp(now - 86400, now);
     for (final item in sorted) {
+      if (specialUpdates && !item.special) continue;
       if (seen.contains(item.key) || recent.containsKey(item.key)) continue;
       if (initial || item.published < floor) {
         seen.add(item.key);
       } else if (fresh.length < 3) {
         fresh.add(item);
+        posted.add(item.key);
         seen.add(item.key);
       }
     }
@@ -365,13 +410,14 @@ final class AlertHistory {
     for (final video in items) {
       final age = now - video.published;
       final reason = switch (true) {
+        _ when specialPicks && !video.special => '非特别关注',
         _
-            when seen.contains(video.key) ||
+            when (specialPicks ? posted : seen).contains(video.key) ||
                 recent.containsKey(video.key) ||
                 disliked.contains(video.key) =>
           '已提醒或不感兴趣',
         _ when muted.contains(video.mid.toString()) => '已屏蔽作者',
-        _ when followsEnabled && video.followed => '已关注',
+        _ when !specialPicks && followsEnabled && video.followed => '已关注',
         _
             when video.published <= 0 && (daily > 0 || preview) ||
                 age < -120 ||
@@ -414,6 +460,9 @@ final class AlertHistory {
   }
 
   void _trim() {
+    while (posted.length > 240) {
+      posted.remove(posted.first);
+    }
     while (seen.length > 240) {
       seen.remove(seen.first);
     }
@@ -425,6 +474,7 @@ final class AlertHistory {
     'authors': creators,
     'prints': prints,
     'seen': seen.toList(),
+    'posted': posted.toList(),
     'since': since,
     'last': lastRecommendation,
     'author': lastAuthor,

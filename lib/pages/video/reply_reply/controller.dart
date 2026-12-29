@@ -4,6 +4,7 @@ import 'dart:collection';
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
     show ReplyInfo, DetailListReply;
 import 'package:PiliPlus/grpc/reply.dart';
+import 'package:PiliPlus/grpc/reply_order.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models/common/reply/reply_sort_type.dart';
 import 'package:PiliPlus/models_new/dynamic/dyn_mention/item.dart';
@@ -48,6 +49,10 @@ class VideoReplyReplyController extends ReplyController
 
   final index = RxnInt();
 
+  // DetailList with rpid returns a window around the target. Its first row
+  // is normally neither the first nor the last reply in the whole thread.
+  final located = false.obs;
+
   final listController = ListController();
 
   late final horizontalPreview = Pref.horizontalPreview;
@@ -87,7 +92,8 @@ class VideoReplyReplyController extends ReplyController
         firstFloor.value ??= data.root;
       }
       if (id != null) {
-        setIndexById(Int64(id!), data.root.replies);
+        located.value =
+            id != rpid && setIndexById(Int64(id!), data.root.replies);
         id = null;
       }
 
@@ -107,12 +113,12 @@ class VideoReplyReplyController extends ReplyController
     final data = loadingState.value.data!;
     final item = data[index];
     final replies = [item];
-    for (var i = index - 1, parent = item.parent; i >= 0; i--) {
-      final item = data[i];
-      if (item.id == parent) {
-        replies.add(item);
-        parent = item.parent;
-      }
+    // Parents can appear after children in newest-first or ranked views.
+    final byId = {for (final reply in data) reply.id: reply}..remove(item.id);
+    while (true) {
+      final parent = byId.remove(replies.last.parent);
+      if (parent == null) break;
+      replies.add(parent);
     }
     if (firstFloor != null && firstFloor.id != replies.last.id) {
       replies.add(firstFloor);
@@ -137,6 +143,7 @@ class VideoReplyReplyController extends ReplyController
   @pragma('vm:notify-debugger-on-exception')
   void jumpToItem(int index) {
     SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (isClosed || this.index.value != index) return;
       colorAnimController.forward(from: 0);
       try {
         // ignore: invalid_use_of_visible_for_testing_member
@@ -234,9 +241,13 @@ class VideoReplyReplyController extends ReplyController
     if (await _sendReply(replyItem) case final replyInfo?) {
       final items = loadingState.value.dataOrNull;
       if (items == null) return;
+      if (sortType.value == .oldest && !isEnd) return;
+      final incoming = [replyInfo];
+      discardDuplicates(incoming, false);
+      if (incoming.isEmpty) return;
       switch (sortType.value) {
         case .oldest:
-          if (isEnd) items.add(replyInfo);
+          items.add(replyInfo);
         case .time:
           items.insert(0, replyInfo);
         case .hot:
@@ -286,9 +297,45 @@ class VideoReplyReplyController extends ReplyController
     }
   }
 
+  // Most pages append in order. Only sort the loaded list if a new row
+  // crosses a page boundary (also possible when expanding folded replies).
+  void _restoreTimeOrder(int from) {
+    final items = loadingState.rawValue.dataOrNull;
+    if (items == null ||
+        dialog != null ||
+        (sortType.value != .time && sortType.value != .oldest)) {
+      return;
+    }
+    final selected = index.value;
+    final highlighted =
+        selected != null && selected >= 0 && selected < items.length
+        ? items[selected].id
+        : null;
+    if (ReplyOrder.normalizeTime(
+      items,
+      newest: sortType.value == .time,
+      from: from,
+    )) {
+      if (highlighted != null) {
+        index.value = items.indexWhere((item) => item.id == highlighted);
+      }
+      loadingState.refresh();
+    }
+  }
+
+  @override
+  Future<void> loadFoldList({bool toast = true}) async {
+    final from = loadingState.rawValue.dataOrNull?.length ?? 0;
+    await super.loadFoldList(toast: toast);
+    if (!isClosed) _restoreTimeOrder(from);
+  }
+
   @override
   Future<void> queryData([bool isRefresh = true]) async {
+    final from = loadingState.rawValue.dataOrNull?.length ?? 0;
     await super.queryData(isRefresh);
+    if (isClosed) return;
+    if (!isRefresh) _restoreTimeOrder(from);
     if (isEnd) {
       progress.value = 1;
     } else if (count.rawValue > 0) {
@@ -311,13 +358,19 @@ class VideoReplyReplyController extends ReplyController
 
   @override
   void queryBySort(ReplySortType value) {
-    if (isLoading || sortType.value == value || dialog != null) return;
+    if (isLoading || dialog != null) return;
+    final restart = value == sortType.value;
+    if (restart && !located.value && !showReplyTree) return;
     _cancelReplyTimer();
     id = null;
     showReplyTree = false;
     replyTree.value = null;
     progress.value = 0;
-    super.queryBySort(value);
+    if (restart) {
+      onReload();
+    } else {
+      super.queryBySort(value);
+    }
   }
 
   @override
@@ -325,6 +378,9 @@ class VideoReplyReplyController extends ReplyController
     if (showReplyTree) return Future.syncValue(null);
     if (_inflightReply != null) await _inflightReply;
     _cancelReplyTimer();
+    if (isLoading || isClosed) return;
+    located.value = false;
+    index.value = null;
     removedReply.clear();
     replyTree.value = null;
     return super.onRefresh();
@@ -382,6 +438,7 @@ class VideoReplyReplyController extends ReplyController
       if (data != null) {
         final index = data.reverseIdentityIndexOf(replyItem);
         data.insert(index + 1, replyInfo);
+        _restoreTimeOrder(index + 1);
       }
     }
   }

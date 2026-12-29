@@ -644,6 +644,7 @@ abstract final class VideoHttp {
     bool syncToDynamic = false,
     Map<String, int>? atNameToMid,
   }) async {
+    final sender = Accounts.main;
     final data = {
       'type': type,
       'oid': oid,
@@ -654,7 +655,7 @@ abstract final class VideoHttp {
         'at_name_to_mid': jsonEncode(atNameToMid), // {"name":uid}
       if (pictures != null) 'pictures': jsonEncode(pictures),
       if (syncToDynamic) 'sync_to_dynamic': 1,
-      'csrf': Accounts.main.csrf,
+      'csrf': sender.csrf,
     };
     final res = await Request().post(
       Api.replyAdd,
@@ -662,8 +663,16 @@ abstract final class VideoHttp {
       options: Options(contentType: Headers.formUrlEncodedContentType),
     );
     if (res.data['code'] == 0) {
+      // A late result must not be inserted into another signed-in session.
+      if (!identical(sender, Accounts.main) || !sender.isLogin) {
+        return const Success(null);
+      }
       try {
-        final replyInfo = RequestUtils.replyCast(res.data['data']['reply']);
+        final profile = Pref.userInfoCache;
+        final replyInfo = RequestUtils.replyCast(
+          res.data['data']['reply'],
+          profile: profile?.mid == sender.mid ? profile : null,
+        );
         GStorage.reply?.put(
           replyInfo.id.toString(),
           (replyInfo.deepCopy()

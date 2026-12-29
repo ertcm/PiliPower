@@ -319,7 +319,19 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
                 },
               ),
             ),
-            ReplySortMenu(controller),
+            Obx(() {
+              final tree =
+                  controller.replyTree.value != null &&
+                  controller.showReplyTree;
+              return ReplySortMenu(
+                controller,
+                contextLabel: tree
+                    ? '线程'
+                    : controller.located.value
+                    ? '定位'
+                    : null,
+              );
+            }),
           ],
         ),
       ),

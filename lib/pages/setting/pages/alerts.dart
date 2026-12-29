@@ -98,7 +98,8 @@ class _AlertSettingsPageState extends State<AlertSettingsPage>
       }
       if (key == 'check' ||
           enabling ||
-          (key == 'posts' && next['follow'] == true)) {
+          ((key == 'posts' || key == 'followScope') &&
+              next['follow'] == true)) {
         next = await AlertBridge.status('check');
       }
       if (mounted) setState(() => _state = next);
@@ -235,6 +236,7 @@ class _AlertSettingsPageState extends State<AlertSettingsPage>
   Widget _content(Map<String, dynamic> data) {
     final follow = data['follow'] == true, rec = data['recommend'] == true;
     final enabled = follow || rec;
+    final special = data['recScope'] == 1;
     final allowed = data['allowed'] == true;
     final daily = data['daily'] as int? ?? 1;
     final checked = data['checkedAt'] as int? ?? 0;
@@ -285,6 +287,8 @@ class _AlertSettingsPageState extends State<AlertSettingsPage>
           onChanged: _busy ? null : (v) => _act('follow', v),
         ),
         if (follow)
+          _choice('关注提醒范围', 'followScope', const {0: '全部关注', 1: '只推特别关注'}),
+        if (follow)
           SwitchListTile(
             title: const Text('同时提醒图文和转发'),
             subtitle: const Text('关闭时只提醒视频投稿'),
@@ -293,7 +297,11 @@ class _AlertSettingsPageState extends State<AlertSettingsPage>
           ),
         SwitchListTile(
           title: const Text('推荐视频'),
-          subtitle: const Text('从 B 站首页推荐里选片，沿用首页过滤设置，跳过有本机播放进度的视频'),
+          subtitle: Text(
+            special
+                ? '从推荐账号特别关注的 UP 主近期投稿中选片。关注更新的范围请在上方单独设置。'
+                : '从 B 站首页推荐里选片，沿用首页过滤设置，跳过有本机播放进度的视频',
+          ),
           value: rec,
           onChanged: _busy ? null : (v) => _act('recommend', v),
         ),
@@ -303,7 +311,11 @@ class _AlertSettingsPageState extends State<AlertSettingsPage>
             1: '主账号',
             2: '匿名',
           }),
-          _choice('推荐来源', 'source', const {0: '跟随首页', 1: 'App 优先', 2: 'Web'}),
+          _choice('推荐范围', 'recScope', const {0: '首页推荐', 1: '只推特别关注'}),
+          if (special && who == '匿名')
+            const ListTile(subtitle: Text('匿名无法读取特别关注。请改用已登录的推荐身份，否则不会发送推荐。')),
+          if (!special)
+            _choice('推荐来源', 'source', const {0: '跟随首页', 1: 'App 优先', 2: 'Web'}),
           _choice('投稿时间', 'ageDays', const {
             1: '近 24 小时',
             3: '近 3 天',

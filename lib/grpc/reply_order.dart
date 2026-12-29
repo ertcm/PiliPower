@@ -1,5 +1,6 @@
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart';
 import 'package:PiliPlus/grpc/bilibili/pagination.pb.dart';
+import 'package:collection/collection.dart' show mergeSort;
 import 'package:fixnum/fixnum.dart';
 
 /// MainList returns newest-first, DetailList returns oldest-first in TIME.
@@ -17,6 +18,24 @@ abstract final class ReplyOrder {
       mode: Mode.MAIN_LIST_TIME,
       prev: detail ? Int64(0x7fffffff) : Int64.ONE,
     );
+  }
+
+  /// TIME pages may contain pinned rows or overlap earlier pages. Preserve the
+  /// API's order for equal timestamps, including after reversing a page.
+  static bool normalizeTime(
+    List<ReplyInfo> items, {
+    required bool newest,
+    int from = 0,
+  }) {
+    int compare(ReplyInfo a, ReplyInfo b) =>
+        newest ? b.ctime.compareTo(a.ctime) : a.ctime.compareTo(b.ctime);
+    for (var i = from > 0 ? from : 1; i < items.length; i++) {
+      if (compare(items[i - 1], items[i]) > 0) {
+        mergeSort(items, compare: compare);
+        return true;
+      }
+    }
+    return false;
   }
 
   static void reversePage({

@@ -89,4 +89,21 @@ void main() {
       throwsFormatException,
     );
   });
+
+  test(
+    'anonymous special picks cannot borrow a logged-in main identity',
+    () async {
+      await live.put('111', fixture('111', .main));
+      await live.flush();
+      final result = await AlertPoll.check({
+        'accountPath': file.path,
+        'role': 2,
+        'recScope': 1,
+        'preview': true,
+        'recommend': true,
+      });
+      expect(result['notices'], isEmpty);
+      expect(result['summary'], contains('特别关注需要登录推荐账号'));
+    },
+  );
 }

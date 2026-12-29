@@ -17,6 +17,7 @@ import 'package:PiliPlus/http/validate.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models/dynamics/result.dart';
 import 'package:PiliPlus/models/login/model.dart';
+import 'package:PiliPlus/models/user/info.dart' show UserInfoData;
 import 'package:PiliPlus/models_new/fav/fav_detail/media.dart';
 import 'package:PiliPlus/models_new/later/list.dart';
 import 'package:PiliPlus/models_new/relation/data.dart';
@@ -267,25 +268,82 @@ abstract final class RequestUtils {
     }
   }
 
-  static ReplyInfo replyCast(Map res) {
-    Map? emote = res['content']['emote'];
-    emote?.forEach((key, value) {
-      value['size'] = value['meta']['size'];
-    });
-    return ReplyInfo.create()..mergeFromProto3Json(
-      res
-        ..['content'].remove('members')
-        ..['id'] = res['rpid']
-        ..['member']['name'] = res['member']['uname']
-        ..['member']['face'] = res['member']['avatar']
-        ..['member']['level'] = res['member']['level_info']['current_level']
-        ..['member']['vipStatus'] = res['member']['vip']['vipStatus']
-        ..['member']['vipType'] = res['member']['vip']['vipType']
-        ..['member']['officialVerifyType'] =
-            res['member']['official_verify']['type']
-        ..['content']['emotes'] = emote,
-      ignoreUnknownFields: true,
-    );
+  /// Web posting returns a legacy member. The full comment row uses memberV2,
+  /// while inline replies and reply mentions still need the legacy fields.
+  static ReplyInfo replyCast(Map res, {UserInfoData? profile}) {
+    final member = res['member'] as Map? ?? const {};
+    final mid = int.tryParse('${res['mid'] ?? member['mid']}');
+    if (mid == null ||
+        mid <= 0 ||
+        profile?.mid != mid ||
+        (member['mid'] != null && member['mid'].toString() != mid.toString())) {
+      profile = null;
+    }
+    String? nonEmpty(dynamic value) =>
+        value is String && value.isNotEmpty ? value : null;
+    final content = Map<String, dynamic>.from(res['content'] as Map)
+      ..remove('members');
+    if (content['emote'] case final Map emotes) {
+      content['emotes'] = {
+        for (final entry in emotes.entries)
+          if (entry.value is Map)
+            entry.key.toString(): {
+              ...entry.value as Map,
+              'size': entry.value['meta']?['size'] ?? entry.value['size'],
+            },
+      };
+    }
+    final vip = member['vip'];
+    final reply = ReplyInfo.create()
+      ..mergeFromProto3Json({
+        ...res,
+        'id': res['rpid'] ?? res['id'],
+        'mid': mid,
+        'content': content,
+        'member': {
+          ...member,
+          'mid': member['mid'] ?? mid,
+          'name':
+              nonEmpty(member['uname']) ??
+              nonEmpty(member['name']) ??
+              profile?.uname,
+          'face':
+              nonEmpty(member['avatar']) ??
+              nonEmpty(member['face']) ??
+              profile?.face,
+          'level':
+              member['level_info']?['current_level'] ??
+              member['level'] ??
+              profile?.levelInfo?.currentLevel,
+          'vipStatus': vip?['vipStatus'] ?? member['vipStatus'],
+          'vipType': vip?['vipType'] ?? member['vipType'],
+          'officialVerifyType':
+              member['official_verify']?['type'] ??
+              member['officialVerifyType'],
+          'isSeniorMember':
+              member['is_senior_member'] ?? member['isSeniorMember'],
+        },
+      }, ignoreUnknownFields: true);
+    final legacy = reply.member;
+    final modern = reply.ensureMemberV2();
+    final basic = modern.ensureBasic();
+    if (basic.mid.isZero) basic.mid = legacy.mid;
+    if (basic.name.isEmpty) basic.name = legacy.name;
+    if (basic.face.isEmpty) basic.face = legacy.face;
+    if (!basic.hasLevel() && legacy.hasLevel()) basic.level = legacy.level;
+    if (!modern.vip.hasStatus() && legacy.hasVipStatus()) {
+      modern.ensureVip().status = legacy.vipStatus;
+    }
+    if (!modern.vip.hasType() && legacy.hasVipType()) {
+      modern.ensureVip().type = legacy.vipType;
+    }
+    if (!modern.official.hasVerifyType() && legacy.hasOfficialVerifyType()) {
+      modern.ensureOfficial().verifyType = legacy.officialVerifyType;
+    }
+    if (!modern.senior.hasIsSeniorMember() && legacy.hasIsSeniorMember()) {
+      modern.ensureSenior().isSeniorMember = legacy.isSeniorMember;
+    }
+    return reply;
   }
 
   // static Future<dynamic> getWwebid(mid) async {

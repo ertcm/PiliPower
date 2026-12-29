@@ -10,11 +10,11 @@ PiliPower 是基于 [PiliPlus 手机版](https://github.com/bggRGjQaUbCoE/PiliPl
 
 Android 7.0 及以上，通用 APK 包含 arm64-v8a、armeabi-v7a 和 x86_64。包名 `com.pilipower.app`，可与原版及电视版共存。
 
-[2.3.1 通知与更新说明](https://github.com/ertcm/PiliPower/releases/tag/v2.3.1) · [2.3.0 评论过滤指南](PILIPOWER.md#ai-评论过滤) · [设置入口、通知限制和上游贡献](PILIPOWER.md#226-的使用入口)
+[2.3.2 特别关注、评论与扫码修复](https://github.com/ertcm/PiliPower/releases/tag/v2.3.2) · [2.3.1 通知与更新说明](https://github.com/ertcm/PiliPower/releases/tag/v2.3.1) · [2.3.0 评论过滤指南](PILIPOWER.md#ai-评论过滤) · [设置入口、通知限制和上游贡献](PILIPOWER.md#226-的使用入口)
 
 ## 和 PiliPlus 手机版有什么区别？
 
-以下对照 [PiliPlus 8800b6e05](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/8800b6e05) 与 PiliPower 2.3.1。上游后续版本可能已有相似改进。PiliPower 保留了原版的手机触屏界面、MPV 播放器、账号体系和视频详情页。以下是这个下游版本累积的改动。
+以下对照 [PiliPlus 8800b6e05](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/8800b6e05) 与 PiliPower 2.3.2。上游后续版本可能已有相似改进。PiliPower 保留了原版的手机触屏界面、MPV 播放器、账号体系和视频详情页。以下是这个下游版本累积的改动。
 
 | 场景 | 原版基础 | PiliPower 的改进 |
 | --- | --- | --- |
