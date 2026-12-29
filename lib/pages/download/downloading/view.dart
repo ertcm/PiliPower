@@ -82,9 +82,7 @@ class _DownloadingPageState extends State<DownloadingPage>
                           onDelete: () => _downloadService.deleteDownload(
                             entry: entry,
                             removeQueue: true,
-                            downloadNext:
-                                isCurr &&
-                                entry.status == DownloadStatus.downloading,
+                            downloadNext: isCurr && entry.status.isDownloading,
                           ),
                           controller: this,
                         );
@@ -109,25 +107,36 @@ class _DownloadingPageState extends State<DownloadingPage>
       onConfirm: () async {
         SmartDialog.showLoading();
         final allChecked = this.allChecked.toSet();
-        final isDownloading =
-            _downloadService.curDownload.value?.status ==
-            DownloadStatus.downloading;
-        for (final entry in allChecked) {
-          await _downloadService.deleteDownload(
-            entry: entry,
-            refresh: false,
-            downloadNext: false,
+        final isDownloading = _downloadService.hasActiveTransfer;
+        var failures = 0;
+        try {
+          // Reserve every selected CID before a finishing item can start
+          // another selected download. Disk removals use the metadata lock.
+          await Future.wait(
+            allChecked.map((entry) async {
+              try {
+                await _downloadService.deleteDownload(
+                  entry: entry,
+                  removeQueue: true,
+                  refresh: false,
+                  downloadNext: false,
+                );
+              } catch (_) {
+                failures++;
+              }
+            }),
           );
+        } finally {
+          if (isDownloading && _downloadService.curDownload.value == null) {
+            _downloadService.nextDownload();
+          }
+          if (mounted && enableMultiSelect.value) {
+            rxCount.value = 0;
+            enableMultiSelect.value = false;
+          }
+          SmartDialog.dismiss();
         }
-        _downloadService.waitDownloadQueue.removeWhere(allChecked.contains);
-        if (isDownloading && _downloadService.curDownload.value == null) {
-          _downloadService.nextDownload();
-        }
-        if (enableMultiSelect.value) {
-          rxCount.value = 0;
-          enableMultiSelect.value = false;
-        }
-        SmartDialog.dismiss();
+        if (failures > 0) SmartDialog.showToast('有 $failures 项删除失败，请刷新后重试');
       },
     );
   }

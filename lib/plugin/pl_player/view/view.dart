@@ -44,6 +44,7 @@ import 'package:PiliPlus/plugin/pl_player/models/double_tap_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/fullscreen_mode.dart';
 import 'package:PiliPlus/plugin/pl_player/models/gesture_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
+import 'package:PiliPlus/plugin/pl_player/preview_cache.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/app_bar_ani.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/backward_seek.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/bottom_control.dart';
@@ -317,6 +318,11 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       ),
       trackpadScrollCausesScale: false,
     );
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    plPlayerController.previewCache.clear();
   }
 
   @override
@@ -1802,7 +1808,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
           ),
 
         if (!isLive && plPlayerController.showSeekPreview)
-          buildSeekPreviewWidget(plPlayerController, () => size, () => mounted),
+          buildSeekPreviewWidget(plPlayerController, () => size),
 
         if (isFullScreen || plPlayerController.isDesktopPip) ...[
           // 锁
@@ -2300,7 +2306,13 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
 
     final seekOffset = _getValidOffset(item.content.text);
 
-    final overlayWidth = _actionItemWidth * (seekOffset == null ? 3 : 4);
+    final overlayWidth =
+        _actionItemWidth *
+        (item.content.extra == null
+            ? 1
+            : seekOffset == null
+            ? 3
+            : 4);
 
     final top = dy + item.height + _triangleHeight + 2;
 
@@ -2330,7 +2342,16 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
           mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: switch (extra) {
-            null => throw UnimplementedError(),
+            null => [
+              _dmActionItem(
+                const Icon(
+                  size: 19,
+                  CustomIcons.player_dm_tip_copy,
+                  color: Colors.white,
+                ),
+                onTap: () => Utils.copyText(item.content.text),
+              ),
+            ],
             VideoDanmaku() => [
               Stack(
                 clipBehavior: Clip.none,

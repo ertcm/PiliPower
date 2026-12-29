@@ -129,15 +129,30 @@ class MineController extends GetxController with AccountMixin {
   bool get isLogin => accountService.isLogin.value;
 
   Future<void> queryUserInfo() async {
+    final session = Accounts.main;
     final res = await UserHttp.userInfo();
+    if (isClosed || !identical(session, Accounts.main) || !session.isLogin) {
+      return;
+    }
     if (res case Success(:final response)) {
+      if (response.mid != null && response.mid != session.mid) return;
       if (response.isLogin == true) {
         userInfo.value = response;
         if (response != Pref.userInfoCache) {
           GStorage.userInfo.put('userInfoCache', response);
         }
+        await Accounts.cacheAccountProfile(
+          response.mid ?? Accounts.main.mid,
+          face: response.face,
+          uname: response.uname,
+        );
+        if (isClosed ||
+            !identical(session, Accounts.main) ||
+            !session.isLogin) {
+          return;
+        }
         accountService
-          ..face.value = response.face!
+          ..face.value = response.face ?? ''
           ..isLogin.value = true;
       } else {
         _onLogoutMain();

@@ -8,6 +8,7 @@ import 'package:PiliPlus/pages/setting/models/model.dart';
 import 'package:PiliPlus/pages/setting/pages/reply_filter.dart';
 import 'package:PiliPlus/pages/setting/pages/reply_keywords.dart';
 import 'package:PiliPlus/pages/setting/widgets/slider_dialog.dart';
+import 'package:PiliPlus/pages/video/reply/widgets/promotion_gate.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/reply_item_grpc.dart';
 import 'package:PiliPlus/utils/reply_filter/controller.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -74,6 +75,13 @@ List<SettingsModel> get replySettings => [
     defaultVal: false,
     onChanged: (value) => ReplyGrpc.antiGoodsReply = value,
   ),
+  SwitchModel(
+    title: '屏蔽投票评论',
+    leading: const Icon(Icons.how_to_vote),
+    setKey: SettingBoxKey.antiVoteReply,
+    defaultVal: false,
+    onChanged: (value) => ReplyGrpc.antiVoteReply = value,
+  ),
   const NormalModel(
     title: '屏蔽评论@数量',
     getSubtitle: _replyAtBlockSubtitle,
@@ -91,6 +99,13 @@ List<SettingsModel> get replySettings => [
     leading: Icon(Icons.summarize),
     setKey: SettingBoxKey.filterIntro,
     defaultVal: false,
+  ),
+  SwitchModel(
+    title: '折叠推广与引流评论',
+    subtitle: '本地识别营销链接、加群和私信推广，可点开查看。保留自己、UP 主、已关注和置顶评论。',
+    leading: const Icon(Icons.campaign_outlined),
+    setKey: SettingBoxKey.foldPromotionalReplies,
+    onChanged: (value) => PromotionGate.enabled.value = value,
   ),
   NormalModel(
     title: 'AI 评论过滤',

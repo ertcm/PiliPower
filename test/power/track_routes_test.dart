@@ -432,6 +432,63 @@ void main() {
       isA<TrackProbe>().having((r) => r.ready, 'ready', false),
     );
   });
+  test(
+    'UPOS failure retries only that track on 443 without altering the query',
+    () async {
+      const v =
+          'https://upos-v.bilivideo.com:4483/upgcxcode/one?token=A%2Bb+C%3d';
+      const a = 'https://upos-a.bilivideo.com:4483/upgcxcode/two?token=X';
+      const alt = 'https://upos-b.bilivideo.com:4483/upgcxcode/one?token=Y';
+      final stream = NetworkSource(
+        videoSource: v,
+        audioSource: a,
+        videoCandidates: [v, alt, alt],
+      );
+      expect(stream.videoBackups, [
+        'https://upos-v.bilivideo.com/upgcxcode/one?token=A%2Bb+C%3d',
+        'https://upos-b.bilivideo.com/upgcxcode/one?token=Y',
+      ]);
+      final routes = stream.routes();
+      expect(
+        TrackRoutes.failedTrack(
+          'tcp://upos-v.bilivideo.com:4483?timeout=0',
+          routes.current,
+        ),
+        'video',
+      );
+      expect(
+        TrackRoutes.failedTrack(
+          'tcp://upos-a.bilivideo.com:4483',
+          routes.current,
+        ),
+        'audio',
+      );
+      expect(
+        TrackRoutes.failedTrack('tcp://upos-v.bilivideo.com:4483', (
+          video: v,
+          audio: v,
+        )),
+        isNull,
+      );
+      routes
+        ..reject(v)
+        ..prepare((url) async => good, audioOnly: false);
+      final pair = await routes.next(1, audioOnly: false);
+      expect(pair.audio, a);
+      expect(pair.video, stream.videoBackups.first);
+      routes.close();
+      for (final url in [
+        baseVideo,
+        'https://upos-a.bilivideo.com.invalid:4483/upgcxcode/one',
+        'https://upos-a.bilivideo.com:4483/other/one',
+      ]) {
+        expect(
+          NetworkSource(videoSource: url, audioSource: null).videoBackups,
+          isEmpty,
+        );
+      }
+    },
+  );
 }
 
 class _Headers implements HttpHeaders {

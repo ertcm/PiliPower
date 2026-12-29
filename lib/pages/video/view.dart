@@ -76,6 +76,7 @@ import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/theme_utils.dart';
 import 'package:extended_nested_scroll_view/extended_nested_scroll_view.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -260,7 +261,17 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
       if (shutdownTimerService.isWaiting) {
         shutdownTimerService.handleWaiting();
       } else {
-        switch (plPlayerController!.playRepeat) {
+        var repeat = plPlayerController!.playRepeat;
+        if (introController case final UgcIntroController ugc) {
+          final detail = ugc.videoDetail.rawValue;
+          repeat = Pref.seasonPlayback.resolve(
+            repeat,
+            inSeason: detail.hasSeason,
+            queue: videoDetailController.isPlayAll,
+            moreParts: ugc.hasNextPart,
+          );
+        }
+        switch (repeat) {
           case PlayRepeat.singleCycle:
             exitFlag = false;
             plPlayerController!.play(repeat: true);
@@ -379,6 +390,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
   void didPushNext() {
     super.didPushNext();
     isShowing = false;
+    plPlayerController?.visible = false;
 
     removeObserverMobile(this);
 
@@ -414,6 +426,8 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
 
     addObserverMobile(this);
 
+    plPlayerController?.visible =
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     plPlayerController?.isLive = false;
     if (videoDetailController.plPlayerController.playerStatus.isPlaying &&
         videoDetailController.playerStatus != PlayerStatus.playing) {
@@ -1236,7 +1250,10 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
         isPortrait: isPortrait,
         isFullScreen: isFullScreen || isPipMode,
         isVertical: videoDetailController.isVertical.value,
-        intro: videoIntro(needRelated: false, needCtr: false),
+        // Local playback already has a dedicated introduction in the tab.
+        intro: videoDetailController.isFileSource
+            ? null
+            : videoIntro(needRelated: false, needCtr: false),
       ),
     );
   }

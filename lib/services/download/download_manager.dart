@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show Random;
 
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
@@ -15,6 +17,8 @@ class DownloadManager {
   final String path;
   final int bytes;
   final List<DownloadPart> remaining;
+  final String? representation;
+  final Map<String, String> partRepresentations;
   final List<int> completedLengths = [];
   final Dio _client;
   final void Function(int, int)? onReceiveProgress;
@@ -23,6 +27,9 @@ class DownloadManager {
   DownloadStatus _status = DownloadStatus.downloading;
   DownloadStatus get status => _status;
   final _cancelToken = CancelToken();
+  CancelToken? _requestToken;
+  StreamIterator<List<int>>? _stream;
+  Future<void>? _streamClosing;
   late final Future<void> task;
 
   DownloadManager({
@@ -32,6 +39,8 @@ class DownloadManager {
     required this.onDone,
     this.bytes = 0,
     this.remaining = const [],
+    this.representation,
+    this.partRepresentations = const {},
     Dio? client,
   }) : _client = client ?? Request.http11Dio {
     task = _start();
@@ -45,16 +54,21 @@ class DownloadManager {
       var estimated = parts.fold<int>(0, (sum, part) => sum + part.bytes);
       for (final part in parts) {
         _checkActive();
-        final length = await _download(part, (received, total) {
-          final expected = total > 0 ? estimated - part.bytes + total : 0;
-          onReceiveProgress?.call(finished + received, expected);
-        });
+        final length = await _download(
+          part,
+          part.path == path ? representation : partRepresentations[part.path],
+          (received, total) {
+            final expected = total > 0 ? estimated - part.bytes + total : 0;
+            onReceiveProgress?.call(finished + received, expected);
+          },
+        );
         completedLengths.add(length);
         estimated += length - part.bytes;
         finished += length;
       }
       _checkActive();
       onReceiveProgress?.call(finished, finished);
+      _checkActive();
       _status = DownloadStatus.completed;
     } catch (e) {
       failure = e;
@@ -62,6 +76,7 @@ class DownloadManager {
         _status = DownloadStatus.failDownload;
       }
     }
+    _requestToken?.cancel();
     onDone(failure);
   }
 
@@ -75,37 +90,97 @@ class DownloadManager {
   );
   static final _complete = RegExp(r'^bytes \*/(\d+)$', caseSensitive: false);
 
+  static final _strongTag = RegExp(r'^"[\x21\x23-\x7E\x80-\xFF]*"$');
+
+  // Each part retains its own representation. CDN hosts and signatures may
+  // change between retries, so neither belongs in the resume metadata.
   Future<int> _download(
     DownloadPart part,
+    String? representation,
     void Function(int, int) report,
   ) async {
-    final file = File(part.path);
-    final original = file.existsSync() ? await file.length() : 0;
-    var offset = original;
-    if (part.bytes > 0 && offset > part.bytes) offset = 0;
+    final path = part.path;
+    final file = File(path);
+    if (FileSystemEntity.isLinkSync(path) ||
+        FileSystemEntity.isLinkSync('$path.resume')) {
+      throw const FileSystemException('缓存文件无效');
+    }
+    int received;
+    try {
+      received = await file.length();
+    } on PathNotFoundException {
+      await file.create(recursive: true);
+      received = 0;
+    }
+    final original = received;
+    final manifest = File('$path.resume');
+    String? ifRange;
+    int? previousTotal;
+    bool resume = representation == null || received == 0;
+    if (!resume) {
+      try {
+        final previous = jsonDecode(await manifest.readAsString());
+        if (previous case {
+          'track': final String track,
+          'etag': final String? tag,
+        }) {
+          final size = previous['total'];
+          resume =
+              track == representation &&
+              (tag == null || _strongTag.hasMatch(tag)) &&
+              (size == null || (size is int && size >= received));
+          if (resume) previousTotal = size as int?;
+          if (resume) ifRange = tag;
+        }
+      } on FileSystemException {
+        // No trustworthy track identity for a legacy partial: replace safely.
+      } on FormatException {
+        // A partial manifest must never authorize appending.
+      }
+    }
+    if (part.bytes > 0) {
+      if (previousTotal != null && previousTotal != part.bytes ||
+          received > part.bytes) {
+        resume = false;
+        ifRange = null;
+      }
+      previousTotal = part.bytes;
+    }
     var restarted = false;
-    var knownSize = part.bytes;
-    var lastReport = -1;
-    final elapsed = Stopwatch()..start();
     while (true) {
       _checkActive();
+      final priorBytes = restarted && received == 0 ? original : received;
+      final token = _requestToken = CancelToken();
       final response = await _client.get<ResponseBody>(
         part.url.http2https,
         options: Options(
           headers: {
-            'range': 'bytes=$offset-',
+            if (resume) 'range': 'bytes=$received-',
+            'if-range': ?ifRange,
             'accept-encoding': 'identity',
             'referer': 'https://www.bilibili.com/',
           },
           responseType: ResponseType.stream,
           validateStatus: (s) => s == 200 || s == 206 || s == 416,
         ),
-        cancelToken: _cancelToken,
+        cancelToken: token,
       );
       final data = response.data!;
       var consumed = false;
       try {
         _checkActive();
+        final encoding = response.headers.value('content-encoding');
+        final tag = response.headers.value('etag');
+        final strongTag = tag != null && _strongTag.hasMatch(tag) ? tag : null;
+        // RFC 9110 §13.1.5: a failed If-Range must ignore Range (full 200).
+        // A 206 need not repeat representation headers. Reject explicit conflicts
+        // and changes to known length even when the CDN omits the validator.
+        if ((encoding != null && encoding.trim().toLowerCase() != 'identity') ||
+            (response.statusCode != 200 &&
+                (!resume ||
+                    (ifRange != null && tag != null && tag != ifRange)))) {
+          throw const FormatException('Unexpected download representation');
+        }
         final contentRange =
             response.headers.value('content-range')?.trim() ?? '';
         if (response.statusCode == 416) {
@@ -113,15 +188,24 @@ class DownloadManager {
           final size = int.tryParse(
             _complete.firstMatch(contentRange)?[1] ?? '',
           );
-          if (offset > 0 &&
-              offset == size &&
-              (knownSize <= 0 || size == knownSize)) {
-            report(offset, offset);
-            return offset;
+          if (await file.length() != received) {
+            throw const FileSystemException('缓存文件已变更');
           }
-          if (offset == 0 || restarted) throw const FormatException('无法恢复缓存进度');
+          if (received > 0 &&
+              size == received &&
+              (previousTotal == null || previousTotal == size)) {
+            report(received, received);
+            return received;
+          }
+          if (received == 0 ||
+              restarted ||
+              size == null ||
+              previousTotal != null) {
+            throw const FormatException('无法恢复缓存进度');
+          }
           restarted = true;
-          offset = 0;
+          received = 0;
+          ifRange = null;
           continue;
         }
         final mime =
@@ -139,77 +223,144 @@ class DownloadManager {
           final first = int.parse(match[1]!);
           final last = int.parse(match[2]!);
           total = int.parse(match[3]!);
-          if (first != offset ||
+          if (first != received ||
               first > last ||
               last >= total ||
               length >= 0 && length != last - first + 1 ||
-              (knownSize > 0 && total != knownSize)) {
+              (previousTotal != null && total != previousTotal)) {
             throw const FormatException('片段长度或位置不一致');
           }
-          knownSize = total;
+          previousTotal = total;
           expected = last + 1;
         } else {
           // Servers that ignore Range send a complete file. Start at zero.
-          offset = 0;
+          received = 0;
           total = length >= 0 ? length : part.bytes;
-          if (length == 0 ||
+          if (contentRange.isNotEmpty ||
+              total <= 0 ||
+              length == 0 ||
               part.bytes > 0 && length > 0 && length != part.bytes) {
             throw const FormatException('媒体长度不一致');
           }
           expected = total;
         }
-        report(offset, total);
-        if (!file.parent.existsSync()) {
-          await file.parent.create(recursive: true);
+        final replace = priorBytes > 0 && received == 0;
+        if (replace && expected != total) {
+          throw const FormatException('无法用不完整媒体替换原文件');
         }
-        if (offset > 0 &&
-            (!file.existsSync() || await file.length() != offset)) {
-          throw const FileSystemException('缓存文件已变更');
-        }
+        report(received, total);
         _checkActive();
-        final sink = file.openWrite(
-          mode: offset == 0 ? FileMode.writeOnly : FileMode.writeOnlyAppend,
+        Future<void> saveIdentity() => manifest.writeAsString(
+          jsonEncode({
+            'track': representation,
+            if (total >= 0) 'total': total,
+            'etag': strongTag ?? (replace ? null : ifRange),
+          }),
+          flush: true,
         );
+        File? staging;
         try {
           consumed = true;
-          // addStream propagates disk backpressure instead of buffering the
-          // rest of a large movie in memory on a slow USB drive.
-          await sink.addStream(
-            data.stream.map((chunk) {
+          final stream = _stream = StreamIterator<List<int>>(data.stream);
+          RandomAccessFile? output;
+          int? last;
+          try {
+            while (await stream.moveNext()) {
               _checkActive();
-              if (expected > 0 && offset + chunk.length > expected) {
-                throw const FormatException('下载数据超出声明范围');
+              final chunk = stream.current;
+              if (chunk.isEmpty) continue;
+              if (received + chunk.length > expected) {
+                throw const FormatException('Download exceeds content length');
               }
-              offset += chunk.length;
-              final now = elapsed.elapsedMilliseconds;
-              if (lastReport < 0 || now - lastReport >= 500) {
-                lastReport = now;
-                report(offset, total);
+              if (output == null) {
+                if (replace) {
+                  final suffix = Random.secure().nextInt(1 << 32);
+                  staging = await File('$path.$suffix.part')
+                      .create(exclusive: true);
+                }
+                if (!replace && await file.length() != received) {
+                  throw const FormatException(
+                    'Partial file changed during request',
+                  );
+                }
+                if (!replace && representation != null) await saveIdentity();
+                output = await (staging ?? file).open(
+                  mode: received == 0
+                      ? FileMode.writeOnly
+                      : FileMode.writeOnlyAppend,
+                );
               }
-              return chunk;
-            }),
-          );
+              _checkActive();
+              await output.writeFrom(chunk);
+              received += chunk.length;
+              _checkActive();
+              final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+              if (last != now) {
+                last = now;
+                report(received, total);
+              }
+            }
+            if (staging != null) await output!.flush();
+          } finally {
+            try {
+              await output?.close();
+            } finally {
+              await (_streamClosing ??= _closeStream());
+              _stream = null;
+            }
+          }
+          if (received == 0 ||
+              received != expected ||
+              (staging == null && await file.length() != received)) {
+            throw const FormatException('Incomplete download');
+          }
+          if (staging != null) {
+            if (await staging.length() != total ||
+                await file.length() != priorBytes) {
+              throw const FormatException('Incomplete replacement file');
+            }
+            // Invalidate before changing the bytes. A crash between the two
+            // commits forces a full request rather than trusting stale metadata.
+            _checkActive();
+            if (representation != null && manifest.existsSync()) {
+              manifest.deleteSync();
+            }
+            // Commit in one turn, on the same filesystem. Never unlink the old file.
+            _checkActive();
+            staging.renameSync(path);
+            staging = null;
+            if (representation != null) await saveIdentity();
+          }
         } finally {
-          await sink.close();
+          try {
+            await staging?.delete();
+          } on FileSystemException {
+            // Do not hide the original write/rename error.
+          }
         }
-        _checkActive();
-        if (offset <= 0 ||
-            expected > 0 && offset != expected ||
-            await file.length() != offset) {
-          throw const FormatException('媒体文件不完整');
-        }
-        if (offset >= total) return offset;
-        // A CDN can cap each 206 response to one chunk. Request the next one.
+        if (received == total) return received;
+        ifRange = strongTag ?? ifRange;
+        // A CDN may cap each 206 response to one chunk.
       } finally {
+        token.cancel();
         if (!consumed) await data.stream.listen(null).cancel();
+        _streamClosing = null;
       }
     }
+  }
+
+  Future<void> _closeStream() async {
+    await _stream?.cancel();
   }
 
   Future<void> cancel({required bool isDelete}) {
     if (_status == DownloadStatus.downloading) _status = DownloadStatus.pause;
     if (!_cancelToken.isCancelled) _cancelToken.cancel();
-    // Deletion belongs to the service, after both media writers have stopped.
+    _requestToken?.cancel();
+    if (_stream != null) {
+      // Wake a stalled moveNext even if the transport ignores Dio cancellation.
+      (_streamClosing ??= _closeStream()).ignore();
+    }
     return task;
   }
 }

@@ -1,3 +1,4 @@
+import 'package:PiliPlus/http/api.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/pages/mine/controller.dart';
@@ -5,7 +6,9 @@ import 'package:PiliPlus/services/alerts/bridge.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/login_utils.dart';
 import 'package:PiliPlus/utils/request_utils.dart';
+import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
+import 'package:dio/dio.dart' show Options;
 import 'package:hive_ce/hive.dart';
 
 abstract final class Accounts {
@@ -69,7 +72,9 @@ abstract final class Accounts {
     for (final saved in account.values) {
       saved.retire();
     }
+    final mids = account.values.map((v) => v.mid).toList();
     await account.clear();
+    await _dropProfiles(mids);
     await AlertBridge.identityChanged();
   }
 
@@ -91,6 +96,7 @@ abstract final class Accounts {
       }
     }
     await Future.wait(accounts.map((i) => i.delete()));
+    await _dropProfiles(accounts.map((a) => a.mid));
     await AlertBridge.identityChanged();
     if (isLoginMain && !Accounts.main.isLogin) {
       await LoginUtils.onLogoutMain();
@@ -195,6 +201,77 @@ abstract final class Accounts {
       await LoginUtils.onLoginMain();
     } else if (hadMain) {
       await LoginUtils.onLogoutMain();
+    }
+  }
+
+  static String _profileKey(int mid) => 'accountProfile/$mid';
+
+  static Future<void> _dropProfiles(Iterable<int> ids) async {
+    if (Hive.isBoxOpen('localCache')) {
+      await GStorage.localCache.deleteAll(ids.map(_profileKey));
+    }
+  }
+
+  static ({String? face, String? uname}) getAccountProfile(int mid) {
+    if (mid <= 0 || !Hive.isBoxOpen('localCache')) {
+      return (face: null, uname: null);
+    }
+    final item = GStorage.localCache.get(_profileKey(mid));
+    if (item is Map) {
+      return (face: item['face'] as String?, uname: item['uname'] as String?);
+    }
+    return (face: null, uname: null);
+  }
+
+  static Future<void> cacheAccountProfile(
+    int mid, {
+    String? face,
+    String? uname,
+  }) async {
+    if (mid <= 0 ||
+        !Hive.isBoxOpen('localCache') ||
+        !Hive.isBoxOpen('account') ||
+        account.get(mid.toString())?.isLogin != true) {
+      return;
+    }
+    final old = getAccountProfile(mid);
+    final avatar = face?.isNotEmpty == true ? face : old.face;
+    final name = uname?.isNotEmpty == true ? uname : old.uname;
+    if (old.face == avatar && old.uname == name) return;
+    try {
+      await GStorage.localCache.put(_profileKey(mid), {
+        'face': avatar,
+        'uname': name,
+      });
+    } catch (_) {
+      // A disk cache failure must not prevent normal login.
+    }
+  }
+
+  static Future<void> fetchAccountProfile(LoginAccount session) async {
+    if (session.retired) return;
+    try {
+      final res = await Request().get(
+        Api.userInfo,
+        options: Options(extra: {'account': session}),
+      );
+      if (session.retired ||
+          !identical(account.get(session.mid.toString()), session)) {
+        return;
+      }
+      final info = res.data['data'];
+      if (res.data['code'] == 0 &&
+          info is Map &&
+          info['isLogin'] == true &&
+          info['mid'].toString() == session.mid.toString()) {
+        await cacheAccountProfile(
+          session.mid,
+          face: info['face'] as String?,
+          uname: info['uname'] as String?,
+        );
+      }
+    } catch (_) {
+      // Still allow switching by UID when offline.
     }
   }
 }

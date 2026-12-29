@@ -3,42 +3,17 @@ import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/member.dart';
 import 'package:PiliPlus/http/msg.dart';
 import 'package:PiliPlus/models/dynamics/result.dart';
-import 'package:PiliPlus/pages/common/common_list_controller.dart';
+import 'package:PiliPlus/pages/dynamics/feed_controller.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 
-class MemberDynamicsController
-    extends CommonListController<DynamicsDataModel, DynamicItemModel> {
+class MemberDynamicsController extends DynamicFeedController {
   MemberDynamicsController(this.mid);
   int mid;
-  String offset = '';
 
   @override
   void onInit() {
     super.onInit();
     queryData();
-  }
-
-  @override
-  Future<void> onRefresh() {
-    offset = '';
-    return super.onRefresh();
-  }
-
-  @override
-  Future<void> queryData([bool isRefresh = true]) {
-    if (!isRefresh && (isEnd || offset == '-1')) {
-      return Future.syncValue(null);
-    }
-    return super.queryData(isRefresh);
-  }
-
-  @override
-  List<DynamicItemModel>? getDataList(DynamicsDataModel response) {
-    offset = response.offset?.isNotEmpty == true ? response.offset! : '-1';
-    if (response.hasMore == false) {
-      isEnd = true;
-    }
-    return response.items;
   }
 
   @override

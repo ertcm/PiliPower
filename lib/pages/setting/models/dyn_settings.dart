@@ -65,6 +65,13 @@ List<SettingsModel> get dynSettings => [
     defaultVal: false,
     onChanged: (value) => DynamicsDataModel.antiGoodsDyn = value,
   ),
+  SwitchModel(
+    title: '屏蔽投票动态',
+    leading: const Icon(Icons.how_to_vote),
+    setKey: SettingBoxKey.antiVoteDyn,
+    defaultVal: false,
+    onChanged: (value) => DynamicsDataModel.antiVoteDyn = value,
+  ),
   const SwitchModel(
     title: '动态/专栏详情页展示底部操作栏',
     leading: Icon(Icons.more_horiz),
@@ -87,6 +94,13 @@ List<SettingsModel> get dynSettings => [
     setKey: SettingBoxKey.showDynInteraction,
     defaultVal: true,
     onChanged: (val) => ItemModulesModel.showDynInteraction = val,
+  ),
+  const SwitchModel(
+    title: '显示话题',
+    subtitle: '关闭后动态卡片与详情页不显示话题行',
+    leading: Icon(CustomIcons.topic_tag),
+    setKey: SettingBoxKey.showDynTopic,
+    defaultVal: true,
   ),
 ];
 

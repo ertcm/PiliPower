@@ -66,6 +66,7 @@ class _MemberDynamicsPageState extends State<MemberDynamicsPage>
             ),
           ),
         ),
+        _memberDynamicController.continuation,
       ],
     ),
   );
@@ -89,6 +90,8 @@ class _MemberDynamicsPageState extends State<MemberDynamicsPage>
                           _itemBuilder(response, index),
                       itemCount: response.length,
                     )
+            : _memberDynamicController.canContinue
+            ? const SliverToBoxAdapter()
             : HttpError(onReload: _memberDynamicController.onReload),
       Error(:final errMsg) => HttpError(
         errMsg: errMsg,
@@ -99,7 +102,7 @@ class _MemberDynamicsPageState extends State<MemberDynamicsPage>
 
   Widget _itemBuilder(List<DynamicItemModel> list, int index) {
     if (index == list.length - 1) {
-      _memberDynamicController.onLoadMore();
+      _memberDynamicController.loadMoreIfNeeded();
     }
     return DynamicPanel(
       item: list[index],

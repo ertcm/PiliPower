@@ -8,19 +8,28 @@ abstract class CommonDataController<R, T> extends CommonController<R, T> {
 
   @override
   Future<void> queryData([bool isRefresh = true]) async {
-    if (isLoading) return;
+    if (isClosed || isLoading) return;
     isLoading = true;
-    final LoadingState<R> res = await customGetData();
-    if (res is Success<R>) {
-      if (!customHandleResponse(isRefresh, res)) {
-        loadingState.value = res as LoadingState<T>;
+    try {
+      final LoadingState<R> res = await customGetData();
+      if (isClosed) return;
+      if (res is Success<R>) {
+        if (!customHandleResponse(isRefresh, res)) {
+          loadingState.value = res as LoadingState<T>;
+        }
+      } else {
+        if (isRefresh && !handleError(res is Error ? res.errMsg : null)) {
+          loadingState.value = res is Error ? res : const Error('加载失败，请重试');
+        }
       }
-    } else {
-      if (isRefresh && !handleError(res is Error ? res.errMsg : null)) {
-        loadingState.value = res as Error;
+    } catch (_) {
+      if (!isClosed && isRefresh && loadingState.value is Loading) {
+        loadingState.value = const Error('加载失败，请重试');
       }
+      rethrow;
+    } finally {
+      isLoading = false;
     }
-    isLoading = false;
   }
 
   @override

@@ -15,10 +15,10 @@ import 'package:PiliPlus/models/common/enum_with_label.dart';
 import 'package:PiliPlus/models/common/image_type.dart';
 import 'package:PiliPlus/models_new/blacklist/list.dart';
 import 'package:PiliPlus/pages/blacklist/controller.dart';
+import 'package:PiliPlus/pages/blacklist/uid_list.dart';
 import 'package:PiliPlus/pages/search/widgets/search_text.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
 import 'package:PiliPlus/utils/utils.dart';
-import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
@@ -106,37 +106,40 @@ class _BlackListPageState extends State<BlackListPage>
     );
   }
 
-  void _onAddMid(String mid) {
-    if (mid.isEmpty) return;
-    int intMid;
-    try {
-      intMid = int.parse(mid);
-    } catch (e) {
-      SmartDialog.showToast(e.toString());
+  void _onAddMid(String text) {
+    if (text.trim().isEmpty) return;
+    final (:ids, :invalid) = parseBlockedUids(text);
+    if (ids.isEmpty) {
+      SmartDialog.showToast('没有有效的 UID');
       return;
     }
-    _blackListController.blackMids.add(intMid);
-    SmartDialog.showToast('屏蔽成功');
-    setState(() {});
+    final blocked = _blackListController.blackMids;
+    final count = blocked.length;
+    setState(() => blocked.addAll(ids));
+    final added = blocked.length - count;
+    SmartDialog.showToast(
+      [
+        added == 0 ? '这些用户已在本地黑名单中' : '本地新增屏蔽 $added 人',
+        if (invalid > 0) '跳过 $invalid 个无效 UID',
+      ].join('，'),
+    );
   }
 
   void _showAddMidDialog() {
     var text = '';
     showConfirmDialog(
       context: context,
-      title: const Text('屏蔽用户'),
+      title: const Text('批量屏蔽用户（本地）'),
       content: TextField(
         autofocus: true,
-        textInputAction: .done,
-        keyboardType: .number,
+        minLines: 3,
+        maxLines: 8,
+        textInputAction: .newline,
+        keyboardType: .multiline,
         onChanged: (value) => text = value,
-        onSubmitted: (value) {
-          Get.back();
-          _onAddMid(value);
-        },
-        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
         decoration: const InputDecoration(
           labelText: 'UID',
+          hintText: '每行一个，也可用空格或逗号分隔',
           border: OutlineInputBorder(),
         ),
       ),

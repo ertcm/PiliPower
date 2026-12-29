@@ -379,6 +379,80 @@ void main() {
     },
   );
 
+  testWidgets('own gradient stays queued when hidden top receives a burst', (
+    tester,
+  ) async {
+    final id = Completer<int>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (call.method == 'create') return id.future;
+      return null;
+    });
+    await open(tester);
+    controller.updateOption(controller.option.copyWith(hideTop: true));
+    await tester.pump();
+    expect(
+      controller.addDanmaku(
+        DanmakuContentItem('filtered', type: DanmakuItemType.top),
+      ),
+      isFalse,
+    );
+    expect(
+      controller.addDanmaku(
+        DanmakuContentItem(
+          'self',
+          selfSend: true,
+          type: DanmakuItemType.top,
+          isColorful: true,
+        ),
+      ),
+      isTrue,
+    );
+    for (var i = 0; i < 150; i++) {
+      controller.addDanmaku(DanmakuContentItem('other$i'));
+    }
+    controller.pause();
+    id.complete(84);
+    await tester.pump();
+    expect(calls.last.arguments['items'], [
+      ['self', 0xFFFFFFFF, 1, true, true, 0, 1],
+    ]);
+    controller.resume();
+    await tester.pump();
+    expect(calls.last.arguments['items'], hasLength(95));
+    await open(tester, visible: false);
+    expect(
+      controller.addDanmaku(DanmakuContentItem('disabled', selfSend: true)),
+      isFalse,
+    );
+  });
+
+  testWidgets(
+    'native startup failure paints a queued top post on paused canvas',
+    (tester) async {
+      final id = Completer<int>();
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'create') return id.future;
+        return null;
+      });
+      await open(tester);
+      controller.pause();
+      final post = DanmakuContentItem<int>(
+        'own',
+        type: DanmakuItemType.top,
+        selfSend: true,
+        isColorful: true,
+      );
+      expect(controller.addDanmaku(post), isTrue);
+      id.complete(-1);
+      await tester.pump();
+      await tester.pump();
+      expect(controller.staticDanmaku.nonNulls.single.content, same(post));
+      expect(controller.isRunning(), isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'a pause between enqueue and creation does not drop the native batch',
     (tester) async {

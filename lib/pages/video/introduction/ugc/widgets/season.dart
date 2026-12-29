@@ -1,8 +1,7 @@
-import 'package:PiliPlus/common/assets.dart';
 import 'package:PiliPlus/models_new/video/video_detail/episode.dart';
 import 'package:PiliPlus/models_new/video/video_detail/ugc_season.dart';
 import 'package:PiliPlus/pages/video/introduction/ugc/controller.dart';
-import 'package:PiliPlus/utils/extension/num_ext.dart';
+import 'package:PiliPlus/pages/video/introduction/ugc/season_navigation.dart';
 import 'package:material_ui/material_ui.dart';
 
 class SeasonPanel extends StatefulWidget {
@@ -63,50 +62,73 @@ class _SeasonPanelState extends State<SeasonPanel> {
 
   @override
   Widget build(BuildContext context) {
+    final neighbors = seasonNeighbors(
+      _ugcSeason,
+      cid: _ugcController.seasonCid,
+      bvid: _ugcController.bvid,
+    );
+    final count =
+        _ugcSeason.sections?.elementAtOrNull(_sectionIndex)?.episodes?.length ??
+        0;
     return Padding(
       padding: const .only(top: 8, left: 2, right: 2),
       child: Material(
         color: colorScheme.onInverseSurface,
         borderRadius: const .all(.circular(6)),
-        child: InkWell(
-          borderRadius: const .all(.circular(6)),
-          onTap: widget.canTap
-              ? () => widget.showEpisodes(type: .season)
-              : null,
-          child: Padding(
-            padding: const .fromLTRB(8, 12, 8, 12),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '合集：${_ugcSeason.title}',
-                    style: const TextStyle(fontSize: 12),
-                    maxLines: 1,
-                    overflow: .ellipsis,
+        child: Row(
+          children: [
+            Expanded(
+              child: InkWell(
+                borderRadius: const .all(.circular(6)),
+                onTap: widget.canTap
+                    ? () => widget.showEpisodes(type: .season)
+                    : null,
+                child: Padding(
+                  padding: const .fromLTRB(8, 10, 0, 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '合集：${_ugcSeason.title ?? ""}',
+                          style: const TextStyle(fontSize: 12),
+                          maxLines: 1,
+                          overflow: .ellipsis,
+                        ),
+                      ),
+                      if (count > 0 && _seasonIndex < count)
+                        Text(
+                          '${_seasonIndex + 1}/$count',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colorScheme.primary,
+                          ),
+                        ),
+                      if (widget.canTap)
+                        const Icon(
+                          Icons.arrow_forward_ios_outlined,
+                          size: 13,
+                          semanticLabel: '查看选集',
+                        ),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 15),
-                Image.asset(
-                  Assets.livingStatic,
-                  color: colorScheme.primary,
-                  height: 12,
-                  cacheHeight: 12.cacheSize(context),
-                  semanticLabel: "正在播放：",
-                ),
-                const SizedBox(width: 10),
-                Text(
-                  '${_seasonIndex + 1}/${_ugcSeason.sections![_sectionIndex].episodes!.length}',
-                  style: const TextStyle(fontSize: 12),
-                ),
-                const SizedBox(width: 6),
-                const Icon(
-                  Icons.arrow_forward_ios_outlined,
-                  size: 13,
-                  semanticLabel: '查看',
-                ),
-              ],
+              ),
             ),
-          ),
+            IconButton(
+              tooltip: '合集上一集',
+              onPressed: neighbors.previous == null
+                  ? null
+                  : () => _ugcController.onChangeEpisode(neighbors.previous!),
+              icon: const Icon(Icons.skip_previous_rounded),
+            ),
+            IconButton(
+              tooltip: '合集下一集',
+              onPressed: neighbors.next == null
+                  ? null
+                  : () => _ugcController.onChangeEpisode(neighbors.next!),
+              icon: const Icon(Icons.skip_next_rounded),
+            ),
+          ],
         ),
       ),
     );

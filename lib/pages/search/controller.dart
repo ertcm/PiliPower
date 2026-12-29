@@ -95,6 +95,9 @@ class SSearchController extends GetxController
   // uid
   final RxBool showUidBtn = false.obs;
 
+  // av/bv
+  final RxBool showVideoBtn = false.obs;
+
   // history
   RxBool get recordSearchHistory => _baseCtr.recordSearchHistory;
   RxList<String> get historyList => _baseCtr.historyList;
@@ -122,6 +125,7 @@ class SSearchController extends GetxController
     final text = params['text'];
     if (text != null) {
       controller.text = text;
+      validateInput();
     }
 
     if (searchSuggestion) {
@@ -140,8 +144,24 @@ class SSearchController extends GetxController
     showUidBtn.value = IdUtils.digitOnlyRegExp.hasMatch(controller.text);
   }
 
-  void onChange(String value) {
+  String? get _directVideo {
+    final text = controller.text.trim();
+    final aid = IdUtils.avRegexExact.firstMatch(text)?.group(1);
+    return IdUtils.videoId(text, aid: aid == null ? null : int.tryParse(aid));
+  }
+
+  void validateInput() {
     validateUid();
+    showVideoBtn.value = _directVideo != null;
+  }
+
+  void onOpenVideo() {
+    final bvid = _directVideo;
+    if (bvid != null) PiliScheme.videoPush(null, bvid);
+  }
+
+  void onChange(String value) {
+    validateInput();
     if (searchSuggestion) {
       if (value.isEmpty) {
         searchSuggestList.clear();
@@ -156,7 +176,7 @@ class SSearchController extends GetxController
       controller.clear();
       if (searchSuggestion) searchSuggestList.clear();
       searchFocusNode.requestFocus();
-      showUidBtn.value = false;
+      validateInput();
     } else {
       Get.back();
     }
@@ -167,7 +187,7 @@ class SSearchController extends GetxController
     if (controller.text.isEmpty) {
       if (hintText.isNullOrEmpty) return;
       controller.text = hintText!;
-      validateUid();
+      validateInput();
     }
 
     final text = controller.text;
@@ -204,7 +224,7 @@ class SSearchController extends GetxController
 
   void onClickKeyword(String keyword, {bool clearSuggest = true}) {
     controller.text = keyword;
-    validateUid();
+    validateInput();
 
     if (searchSuggestion && clearSuggest) searchSuggestList.clear();
     submit();

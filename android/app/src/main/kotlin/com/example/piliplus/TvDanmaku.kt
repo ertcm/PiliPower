@@ -18,7 +18,6 @@ import android.view.SurfaceHolder
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
-import java.util.ArrayDeque
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -134,7 +133,7 @@ private class DmSurface(
     private val thread = HandlerThread("PiliPlusDm", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
     private val handler = Handler(thread.looper)
     private val choreographer by lazy { Choreographer.getInstance() }
-    private val pending = ArrayDeque<TvDmMessage>()
+    private val pending = TvDmInbox()
     private val paint = Paint()
     private val resized = RectF()
     private var surface: Surface? = null
@@ -252,16 +251,12 @@ private class DmSurface(
             val r = raw as List<*>
             val own = r[3] == true
             if (paused && !own) continue
-            if (pending.size >= 96) {
-                if (pending.peekLast()?.own == true && !own) continue
-                pending.removeLast()
-            }
             val message = TvDmMessage(
                 (r[0] as String).replace('\n', ' '), (r[1] as Number).toInt(), r[2] as Int,
                 own, r[4] == true, r[5] as Int
             )
             message.itemId = (r.getOrNull(6) as? Number)?.toInt() ?: 0
-            if (own) pending.addFirst(message) else pending.addLast(message)
+            pending.offer(message, paused)
         }
         request()
     }
@@ -294,8 +289,8 @@ private class DmSurface(
         if (paused != value) {
             trace?.state("paused=$value")
             paused = value
-            tracks.freeze()
-            request()
+            tracks.setPaused(value)
+            request(redraw = value)
         }
     }
 
@@ -311,8 +306,8 @@ private class DmSurface(
     private fun request(redraw: Boolean = false) {
         if (redraw) dirty = true
         if (!active || posted || closed) return
-        if (!dirty && pending.peekFirst()?.own != true &&
-            (paused || (pending.isEmpty() && tracks.items.isEmpty()))) {
+        if (!dirty && (paused || tracks.items.isEmpty()) &&
+            !pending.ready(tracks.revision, paused)) {
             tracks.freeze()
             return
         }
@@ -328,12 +323,13 @@ private class DmSurface(
         if (!paused) tracks.advance(frameTimeNanos)
         // Bound shaping cost in a dense burst. A seek or clear can cancel queued work.
         var budget = 6
-        while (pending.isNotEmpty() && (!paused || pending.first.own)) {
-            val message = pending.removeFirst()
-            val last = tracks.items.lastOrNull()
-            glyphs.place(message, tracks)
-            val added = tracks.items.lastOrNull()
-            if (added != null && added !== last) added.itemId = message.itemId
+        while (pending.size > 0) {
+            val message = pending.poll(tracks.revision, paused) ?: break
+            if (glyphs.place(message, tracks)) {
+                tracks.items.last().itemId = message.itemId
+            } else if (message.own) {
+                pending.retry(message, tracks.revision)
+            }
             if (--budget == 0 || System.nanoTime() - start >= 2_000_000L) break
         }
         // No texture upload if only stationary text remains. Continue the
@@ -384,7 +380,9 @@ private class DmSurface(
                 val center = centerOf(item, scale)
                 // The on-top surface cannot sit behind individual HUD widgets.
                 // Match their scrim without reallocating lanes or bitmap layers.
-                val opacity = if (buffer != null && dimTop > 0f &&
+                // Keep the sender's feedback legible while controls are
+                // still visible after dismissing the composer. Respect alpha.
+                val opacity = if (!item.own && buffer != null && dimTop > 0f &&
                     (center < dimTop || center > dimBottom)) (alpha + 5) / 6 else alpha
                 if (paint.alpha != opacity) paint.alpha = opacity
                 val pixels = item.width * scale

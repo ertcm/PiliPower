@@ -181,7 +181,7 @@ class _DownloadPageState extends State<DownloadPage>
                 IconButton(
                   tooltip: '搜索',
                   onPressed: () async {
-                    await downloadService.waitForInitialization;
+                    await downloadService.waitForCurrentScan();
                     if (!mounted) return;
                     Get.to(DownloadSearchPage(progress: _progress));
                   },

@@ -29,7 +29,6 @@ import 'package:PiliPlus/services/download/download_manager.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/cache_manager.dart';
 import 'package:PiliPlus/utils/danmaku_utils.dart';
-import 'package:PiliPlus/utils/extension/file_ext.dart';
 import 'package:PiliPlus/utils/extension/string_ext.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
@@ -56,6 +55,7 @@ class DownloadService extends GetxService {
   final _downloadLock = Lock();
   final _metadataLock = Lock();
   final _creating = <int>{};
+  final _deleting = <int>{};
   int _generation = 0;
   CancelToken? _preparing;
 
@@ -69,7 +69,10 @@ class DownloadService extends GetxService {
 
   bool _starting = false;
   bool get hasActiveTransfer =>
-      _starting || curDownload.value?.status.isDownloading == true;
+      _starting ||
+      _downloadManager != null ||
+      _audioDownloadManager != null ||
+      curDownload.value?.status.isDownloading == true;
   String? scanError;
 
   final flagNotifier = SetNotifier();
@@ -90,7 +93,18 @@ class DownloadService extends GetxService {
   DownloadManager? _downloadManager;
   DownloadManager? _audioDownloadManager;
 
-  late Future<void> waitForInitialization;
+  Future<void> waitForInitialization = Future.value();
+
+  Future<void> waitForCurrentScan() async {
+    Future<void> scan;
+    do {
+      scan = waitForInitialization;
+      await scan;
+    } while (!identical(scan, waitForInitialization));
+  }
+
+  bool get changingCache =>
+      hasActiveTransfer || _creating.isNotEmpty || _deleting.isNotEmpty;
 
   var cachePlayInfo = Pref.cachePlayInfo;
   void toggleCachePlayInfo() {
@@ -109,7 +123,7 @@ class DownloadService extends GetxService {
   }
 
   Future<void> _readDownloadList() async {
-    if (curDownload.value?.status.isDownloading == true || _starting) return;
+    if (changingCache) return;
     final session = ++_generation;
     final entries = <BiliDownloadEntryInfo>[];
     scanError = null;
@@ -128,7 +142,7 @@ class DownloadService extends GetxService {
     } on FileSystemException {
       scanError = '缓存目录无法访问，请检查存储设备';
     }
-    if (session != _generation) return;
+    if (session != _generation || changingCache) return;
     curDownload.value = null;
     _curCid = null;
     downloadList
@@ -424,8 +438,11 @@ class DownloadService extends GetxService {
   }
 
   Future<bool> _createDownload(BiliDownloadEntryInfo entry) async {
-    await waitForInitialization;
-    if (downloadList.contains(entry) ||
+    final root = downloadPath;
+    await waitForCurrentScan();
+    if (root != downloadPath ||
+        _deleting.contains(entry.cid) ||
+        downloadList.contains(entry) ||
         waitDownloadQueue.contains(entry) ||
         !_creating.add(entry.cid)) {
       return false;
@@ -482,6 +499,8 @@ class DownloadService extends GetxService {
 
   Future<void> queueDownload(BiliDownloadEntryInfo entry) async {
     if (entry.isCompleted ||
+        _deleting.contains(entry.cid) ||
+        !path.equals(path.dirname(entry.pageDirPath), downloadPath) ||
         !waitDownloadQueue.any((e) => identical(e, entry))) {
       return;
     }
@@ -492,6 +511,7 @@ class DownloadService extends GetxService {
         if (_generation != session) return;
         await _stopTransfers(isDelete: false);
         if (_generation != session ||
+            _deleting.contains(entry.cid) ||
             !waitDownloadQueue.any((e) => identical(e, entry))) {
           return;
         }
@@ -500,7 +520,7 @@ class DownloadService extends GetxService {
           previous.status = .pause;
           await _updateBiliDownloadEntryJson(previous);
         }
-        if (_generation != session) return;
+        if (_generation != session || _deleting.contains(entry.cid)) return;
         _curCid = entry.cid;
         entry.status = .getPlayUrl;
         curDownload.value = entry;
@@ -1039,13 +1059,32 @@ class DownloadService extends GetxService {
 
   /// Match the representation before appending to a partial file. CDN hosts
   /// and access tokens can change on every retry, codecs and track IDs cannot.
-  static Map<String, String> _identities(BiliDownloadMediaInfo media) {
-    String name(String url) => Uri.tryParse(url)?.pathSegments.lastOrNull ?? '';
-    String dash(Type2File f) => '${f.id}:${f.codecid}:${name(f.baseUrl)}';
+  static Map<String, String> _identities(int cid, BiliDownloadMediaInfo media) {
+    String dash(Type2File f) => jsonEncode([
+      cid,
+      f.id,
+      f.codecid,
+      f.bandwidth,
+      f.frameRate,
+      f.width,
+      f.height,
+      f.size,
+      f.md5,
+      Uri.parse(f.baseUrl).path,
+    ]);
     return switch (media) {
       Type1() => {
         for (final (i, f) in media.segmentList.indexed)
-          '$i.mp4': '${f.bytes}:${f.duration}:${name(f.url)}',
+          '$i.mp4': jsonEncode([
+            cid,
+            media.quality,
+            media.videoCodecId,
+            i,
+            f.bytes,
+            f.duration,
+            f.md5,
+            Uri.parse(f.url).path,
+          ]),
       },
       Type2() => {
         PathUtils.videoNameType2: dash(media.video.first),
@@ -1060,32 +1099,11 @@ class DownloadService extends GetxService {
     File target,
     BiliDownloadMediaInfo media,
   ) async {
-    Map<String, String> previous = const {};
-    if (target.existsSync()) {
-      try {
-        final data =
-            jsonDecode(await target.readAsString()) as Map<String, dynamic>;
-        previous = _identities(
-          data.containsKey('video')
-              ? Type2.fromJson(data)
-              : Type1.fromJson(data),
-        );
-      } on FileSystemException {
-        rethrow;
-      } catch (_) {
-        // Do not combine unidentifiable bytes with a new representation.
-      }
-    }
-    for (final item in _identities(media).entries) {
-      final file = File(path.join(target.parent.path, item.key));
-      final type = FileSystemEntity.typeSync(file.path, followLinks: false);
-      if (type == FileSystemEntityType.notFound) continue;
-      if (type != FileSystemEntityType.file) {
-        throw const FileSystemException('缓存文件无效');
-      }
-      if (previous[item.key] != item.value) await file.delete();
-    }
     final temp = File('${target.path}.tmp');
+    if (FileSystemEntity.isLinkSync(temp.path) ||
+        FileSystemEntity.isLinkSync(target.path)) {
+      throw const FileSystemException('缓存索引无效');
+    }
     await temp.writeAsString(jsonEncode(media.toJson()), flush: true);
     await temp.rename(target.path);
   }
@@ -1123,11 +1141,6 @@ class DownloadService extends GetxService {
       curDownload.refresh();
     }
 
-    void done([Object? error]) {
-      if (!current()) return;
-      _finishTransfers(entry, session);
-    }
-
     try {
       // Resolve first. Some collection entries only supply a CID; the
       // resolved length determines how many danmaku segments to request.
@@ -1151,6 +1164,11 @@ class DownloadService extends GetxService {
         throw const FileSystemException('缓存目录无效');
       }
       final mediaJsonFile = File(path.join(videoDir.path, _indexFile));
+      final identities = _identities(entry.cid, media);
+      void done([Object? error]) {
+        if (current()) _finishTransfers(entry, session, mediaJsonFile, media);
+      }
+
       entry.mediaBytes = const [];
       if (!entry.audioOnly && media is Type2) {
         final first = media.video.first;
@@ -1163,7 +1181,6 @@ class DownloadService extends GetxService {
       }
       await _updateBiliDownloadEntryJson(entry);
       await Future.wait([
-        _writeIndex(mediaJsonFile, media),
         _downloadCover(entry: entry, cancelToken: token),
         if (cachePlayInfo)
           untilCancelled(updatePlayInfo(entry, cancelToken: token)),
@@ -1183,6 +1200,11 @@ class DownloadService extends GetxService {
           _downloadManager = DownloadManager(
             url: first.url,
             path: path.join(videoDir.path, PathUtils.videoNameType1),
+            representation: identities[PathUtils.videoNameType1]!,
+            partRepresentations: {
+              for (final e in identities.entries)
+                path.join(videoDir.path, e.key): e.value,
+            },
             bytes: first.bytes,
             remaining: [
               for (final (i, part) in media.segmentList.indexed.skip(1))
@@ -1199,6 +1221,7 @@ class DownloadService extends GetxService {
           _downloadManager = DownloadManager(
             url: media.video.first.baseUrl,
             path: path.join(videoDir.path, PathUtils.videoNameType2),
+            representation: identities[PathUtils.videoNameType2]!,
             onReceiveProgress: progress,
             onDone: done,
           );
@@ -1207,6 +1230,7 @@ class DownloadService extends GetxService {
             _audioDownloadManager = DownloadManager(
               url: audio.first.baseUrl,
               path: path.join(videoDir.path, PathUtils.audioNameType2),
+              representation: identities[PathUtils.audioNameType2]!,
               onReceiveProgress: (n, total) => progress(n, total, audio: true),
               onDone: done,
             );
@@ -1256,6 +1280,8 @@ class DownloadService extends GetxService {
   Future<void> _finishTransfers(
     BiliDownloadEntryInfo entry,
     int session,
+    File indexFile,
+    BiliDownloadMediaInfo media,
   ) async {
     await _downloadLock.synchronized(() async {
       if (session != _generation || !identical(curDownload.value, entry)) {
@@ -1263,7 +1289,11 @@ class DownloadService extends GetxService {
       }
       final video = _downloadManager?.status,
           audio = _audioDownloadManager?.status;
-      if (video == DownloadStatus.downloading) return;
+      final audioFailed =
+          audio != null &&
+          !audio.isDownloading &&
+          audio != DownloadStatus.completed;
+      if (video == DownloadStatus.downloading && !audioFailed) return;
       if (video == DownloadStatus.completed &&
           audio == DownloadStatus.downloading) {
         _updateCurStatus(DownloadStatus.audioDownloading);
@@ -1274,9 +1304,9 @@ class DownloadService extends GetxService {
           audio != null && audio != DownloadStatus.completed;
       if (failed) {
         _updateCurStatus(
-          video != DownloadStatus.completed
-              ? DownloadStatus.failDownload
-              : DownloadStatus.failDownloadAudio,
+          audioFailed
+              ? DownloadStatus.failDownloadAudio
+              : DownloadStatus.failDownload,
         );
         await _stopTransfers(isDelete: false);
       } else {
@@ -1290,6 +1320,12 @@ class DownloadService extends GetxService {
           ..isCompleted = true;
       }
       try {
+        // Keep the last successful index until both independently verified
+        // tracks have reached EOF. Each partial has its own resume manifest.
+        if (!failed) {
+          if (!_hasMedia(entry)) throw const FormatException('缓存文件不完整');
+          await _writeIndex(indexFile, media);
+        }
         await _updateBiliDownloadEntryJson(entry);
       } catch (_) {
         entry.isCompleted = false;
@@ -1312,9 +1348,9 @@ class DownloadService extends GetxService {
   }
 
   void nextDownload() {
-    if (_starting || curDownload.value?.status.isDownloading == true) return;
+    if (hasActiveTransfer) return;
     for (final item in waitDownloadQueue) {
-      if (item.status == DownloadStatus.wait) {
+      if (item.status == DownloadStatus.wait && !_deleting.contains(item.cid)) {
         queueDownload(item);
         return;
       }
@@ -1328,10 +1364,11 @@ class DownloadService extends GetxService {
     bool refresh = true,
     bool downloadNext = true,
   }) async {
-    final active = curDownload.value?.cid == entry.cid;
+    final active = identical(curDownload.value, entry);
     final page = Directory(entry.pageDirPath);
     final item = Directory(entry.entryDirPath);
-    if (!path.equals(page.parent.path, downloadPath) ||
+    if (!ownsEntry(entry) ||
+        !path.equals(page.parent.path, downloadPath) ||
         !path.equals(item.parent.path, page.path) ||
         FileSystemEntity.isLinkSync(page.path) ||
         FileSystemEntity.isLinkSync(item.path) ||
@@ -1340,17 +1377,31 @@ class DownloadService extends GetxService {
             .any((e) => e.cid == entry.cid && !identical(e, entry))) {
       throw const FileSystemException('缓存目录已变更，请刷新后重试');
     }
-    if (active) await cancelDownload(isDelete: true, downloadNext: false);
+    if (!_deleting.add(entry.cid)) return;
     try {
+      if (active) await cancelDownload(isDelete: true, downloadNext: false);
+      await waitForCurrentScan();
       // Remove just this entry. User-selected storage may contain other files.
       await _metadataLock.synchronized(() async {
+        if (!ownsEntry(entry) ||
+            FileSystemEntity.isLinkSync(page.path) ||
+            FileSystemEntity.isLinkSync(item.path)) {
+          throw const FileSystemException('缓存目录已变更，请刷新后重试');
+        }
         if (item.existsSync()) await item.delete(recursive: true);
-        if (page.existsSync() && await page.list(followLinks: false).isEmpty) {
-          await page.tryDel();
+        if (page.existsSync()) {
+          try {
+            // Another download may have created a sibling in the meantime.
+            await page.delete();
+          } on FileSystemException {
+            // A non-empty parent must be preserved.
+          }
         }
       });
-      if (removeList) downloadList.remove(entry);
-      if (removeQueue) waitDownloadQueue.remove(entry);
+      if (removeList || removeQueue) {
+        downloadList.removeWhere((e) => identical(e, entry));
+        waitDownloadQueue.removeWhere((e) => identical(e, entry));
+      }
       if (GStorage.watchProgress.isOpen) {
         await GStorage.watchProgress.delete(entry.cid.toString());
       }
@@ -1358,6 +1409,7 @@ class DownloadService extends GetxService {
       if (!entry.isCompleted) entry.status = DownloadStatus.failDownload;
       rethrow;
     } finally {
+      _deleting.remove(entry.cid);
       if (active && downloadNext) nextDownload();
     }
     if (refresh) {

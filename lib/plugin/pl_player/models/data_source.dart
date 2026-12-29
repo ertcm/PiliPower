@@ -102,16 +102,28 @@ class NetworkSource extends DataSource {
   }) : videoBackups = _alternates(videoSource, videoCandidates),
        audioBackups = _alternates(audioSource, audioCandidates);
 
+  // Only change the transport of signed UPOS video segments supplied by
+  // the API. Re-encoding their query, or rewriting MCDN, can invalidate them.
+  static final _port4483 = RegExp(
+    r'^https://upos-[a-z0-9-]+\.bilivideo\.com:4483/upgcxcode/',
+  );
+
+  static String _standard(String source) => _port4483.hasMatch(source)
+      ? source.replaceFirst(':4483/upgcxcode/', '/upgcxcode/')
+      : source;
+
   static List<String> _alternates(
     String? selected,
     Iterable<String> candidates,
   ) {
     if (selected == null || selected.isEmpty) return const [];
-    return candidates
-        .where((url) => url.isNotEmpty && url != selected)
-        .toSet()
-        .take(2)
-        .toList(growable: false);
+    // Keep an API-supplied non-standard fallback if normalizing it would
+    // otherwise collapse every alternative into the selected address.
+    final raw = candidates.toList(growable: false);
+    final mirrors = <String>{_standard(selected), ...raw.map(_standard), ...raw}
+      ..remove(selected)
+      ..remove('');
+    return mirrors.take(2).toList(growable: false);
   }
 }
 

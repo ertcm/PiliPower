@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:math';
 
-import 'package:PiliPlus/common/widgets/button/icon_button.dart';
 import 'package:PiliPlus/common/widgets/scroll_physics.dart' show ReloadMixin;
 import 'package:PiliPlus/http/api.dart';
 import 'package:PiliPlus/http/constants.dart';
@@ -20,10 +19,12 @@ import 'package:PiliPlus/models_new/video/video_detail/data.dart';
 import 'package:PiliPlus/models_new/video/video_detail/dimension.dart';
 import 'package:PiliPlus/models_new/video/video_detail/episode.dart';
 import 'package:PiliPlus/models_new/video/video_detail/page.dart';
+import 'package:PiliPlus/models_new/video/video_detail/section.dart';
 import 'package:PiliPlus/models_new/video/video_detail/staff.dart';
 import 'package:PiliPlus/models_new/video/video_detail/stat_detail.dart';
 import 'package:PiliPlus/pages/common/common_intro_controller.dart';
 import 'package:PiliPlus/pages/dynamics_repost/view.dart';
+import 'package:PiliPlus/pages/video/introduction/ugc/season_navigation.dart';
 import 'package:PiliPlus/pages/video/related/controller.dart';
 import 'package:PiliPlus/pages/video/reply/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
@@ -41,7 +42,6 @@ import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/request_utils.dart';
 import 'package:PiliPlus/utils/share_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
-import 'package:PiliPlus/utils/utils.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
@@ -105,7 +105,9 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
   @override
   Future<void> queryVideoIntro() async {
     queryVideoTags();
-    final res = await VideoHttp.videoIntro(bvid: bvid);
+    final requestedBvid = bvid;
+    final res = await VideoHttp.videoIntro(bvid: requestedBvid);
+    if (isClosed || requestedBvid != bvid) return;
     if (res case Success(:final response)) {
       if (response.redirectUrl != null &&
           videoDetailCtr.epId == null &&
@@ -180,8 +182,9 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
       if (season == null) {
         _seasonIndex = 0;
       } else {
-        for (final (sectionIndex, section) in season.sections!.indexed) {
-          final episodes = section.episodes!;
+        for (final (sectionIndex, section)
+            in (season.sections ?? const <SectionItem>[]).indexed) {
+          final episodes = section.episodes ?? const <EpisodeItem>[];
           for (final (seasonIndex, episode) in episodes.indexed) {
             if (episode.cid == seasonCid) {
               _sectionIndex = sectionIndex;
@@ -351,27 +354,7 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
         clipBehavior: Clip.hardEdge,
         contentPadding: const EdgeInsets.symmetric(vertical: 12),
         children: [
-          ListTile(
-            dense: true,
-            title: const Text(
-              '复制链接',
-              style: TextStyle(fontSize: 14),
-            ),
-            onTap: () {
-              Get.back();
-              Utils.copyText(videoUrl);
-            },
-            trailing: playedTimePos.isNotEmpty
-                ? iconButton(
-                    tooltip: '精确分享',
-                    icon: const Icon(Icons.timer_outlined),
-                    onPressed: () {
-                      Get.back();
-                      Utils.copyText('$videoUrl$playedTimePos');
-                    },
-                  )
-                : null,
-          ),
+          buildCopyLinkTile(videoUrl, playedTimePos),
           ListTile(
             dense: true,
             title: const Text(
@@ -515,6 +498,8 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
     }
   }
 
+  int _episodeSelection = 0;
+
   // 修改分P或番剧分集
   @override
   Future<bool> onChangeEpisode(
@@ -522,7 +507,13 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
     bool isStein = false,
   }) async {
     try {
-      final String bvid = episode.bvid ?? this.bvid;
+      if (isClosed) return false;
+      final selection = ++_episodeSelection;
+      final bvid = episode.bvid?.isNotEmpty == true
+          ? episode.bvid!
+          : episode.aid == null
+          ? this.bvid
+          : IdUtils.av2bv(episode.aid!);
       final int aid = episode.aid ?? IdUtils.bv2av(bvid);
       int? cid = episode.cid;
       Dimension? dimension;
@@ -533,7 +524,10 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
           dimension = res.dimension;
         }
       }
-      if (cid == null) {
+      if (isClosed ||
+          selection != _episodeSelection ||
+          cid == null ||
+          cid <= 0) {
         return false;
       }
 
@@ -541,8 +535,9 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
 
       // 重新获取视频资源
       if (videoDetailCtr.isPlayAll) {
-        if (videoDetailCtr.mediaList.indexWhere((item) => item.bvid == bvid) ==
-            -1) {
+        if (!videoDetailCtr.mediaList.any(
+          (item) => item.bvid == bvid || item.aid == aid,
+        )) {
           if (dimension == null && episode is EpisodeItem) {
             dimension = episode.page?.dimension;
           }
@@ -620,140 +615,82 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
     }
   }
 
-  /// 播放上一个
-  @override
-  bool prevPlay({bool skipPart = false}) {
-    final List<BaseEpisodeItem> episodes = <BaseEpisodeItem>[];
-    bool isPart = false;
-    final videoDetail = this.videoDetail.value;
-    if (!skipPart && videoDetail.hasParts) {
-      isPart = true;
-      episodes.addAll(videoDetail.pages!);
-    } else if (videoDetailCtr.isPlayAll) {
-      episodes.addAll(videoDetailCtr.mediaList);
-    } else if (videoDetail.hasSeason) {
-      for (final section in videoDetail.ugcSeason!.sections!) {
-        episodes.addAll(section.episodes!);
-      }
-    }
-
-    final targetCid = skipPart ? seasonCid : this.cid.rawValue;
-    final currIndex = episodes.indexWhere((e) => e.cid == targetCid);
-
-    int prevIndex = currIndex - 1;
-    final playRepeat = videoDetailCtr.plPlayerController.playRepeat;
-
-    // 列表循环
-    if (prevIndex < 0) {
-      if (isPart && (videoDetailCtr.isPlayAll || videoDetail.hasSeason)) {
-        return prevPlay(skipPart: true);
-      }
-      if (playRepeat == PlayRepeat.listCycle) {
-        prevIndex = episodes.length - 1;
-      } else {
-        return false;
-      }
-    }
-
-    int? cid = episodes[prevIndex].cid;
-    while (cid == null) {
-      prevIndex--;
-      if (prevIndex < 0) {
-        return false;
-      }
-      cid = episodes[prevIndex].cid;
-    }
-
-    if (cid != this.cid.value) {
-      onChangeEpisode(episodes[prevIndex]);
-      return true;
-    } else {
-      return false;
-    }
+  bool get hasNextPart {
+    final detail = videoDetail.rawValue;
+    return detail.hasParts &&
+        EpisodeOrder(
+              detail.pages!,
+              cid: cid.rawValue,
+            ).adjacent(forward: true) !=
+            null;
   }
 
-  /// 列表循环或者顺序播放时，自动播放下一个
   @override
-  bool nextPlay({bool skipPart = false}) {
-    try {
-      final List<BaseEpisodeItem> episodes = <BaseEpisodeItem>[];
-      bool isPart = false;
-      final videoDetail = this.videoDetail.value;
+  bool prevPlay({bool skipPart = false}) =>
+      _skip(forward: false, skipPart: skipPart);
 
-      // part -> playall -> season
-      if (!skipPart && videoDetail.hasParts) {
-        isPart = true;
-        final List<Part> pages = videoDetail.pages!;
-        episodes.addAll(pages);
-      } else if (videoDetailCtr.isPlayAll) {
-        episodes.addAll(videoDetailCtr.mediaList);
-      } else if (videoDetail.ugcSeason != null) {
-        for (final section in videoDetail.ugcSeason!.sections!) {
-          episodes.addAll(section.episodes!);
-        }
-      }
+  @override
+  bool nextPlay({bool skipPart = false}) =>
+      _skip(forward: true, skipPart: skipPart);
 
-      final PlayRepeat playRepeat =
-          videoDetailCtr.plPlayerController.playRepeat;
+  bool _skip({required bool forward, required bool skipPart}) {
+    if (isClosed) return false;
+    final detail = videoDetail.rawValue;
+    final queue = videoDetailCtr.isPlayAll;
+    final parts = !skipPart && detail.hasParts;
+    final season = detail.ugcSeason;
+    final order = EpisodeOrder<BaseEpisodeItem>(
+      parts
+          ? detail.pages!
+          : queue
+          ? videoDetailCtr.mediaList
+          : season == null
+          ? const []
+          : seasonEntries(season),
+      cid: skipPart ? seasonCid : cid.rawValue,
+      bvid: parts ? null : bvid,
+      aid: parts ? null : aid,
+    );
+    final player = videoDetailCtr.plPlayerController;
+    final mode = player.playRepeat;
+    // A stale list must not silently start over at its first item.
+    if (order.index < 0 && order.items.isNotEmpty) return false;
+    if (forward &&
+        !parts &&
+        queue &&
+        order.index >= 0 &&
+        order.index == order.items.length - 2) {
+      videoDetailCtr.getMediaList();
+    }
 
-      if (episodes.isEmpty) {
-        if (playRepeat == PlayRepeat.listCycle) {
-          videoDetailCtr.plPlayerController.play(repeat: true);
+    // Walk parts before the queue/collection. Wrap only the outermost list.
+    final outer = parts && (queue || season != null);
+    final target = order.adjacent(
+      forward: forward,
+      wrap: !outer && mode == PlayRepeat.listCycle,
+    );
+    if (target != null) {
+      onChangeEpisode(target);
+      return true;
+    }
+    if (outer) return _skip(forward: forward, skipPart: true);
+    if (!forward) return false;
+    if (mode == PlayRepeat.listCycle) {
+      // A single upload may have several parts. Return to its first part
+      // in displayed order rather than looping only its last part.
+      if (skipPart && detail.hasParts) {
+        final first = detail.pages!.where((p) => (p.cid ?? 0) > 0).firstOrNull;
+        if (first != null && first.cid != cid.rawValue) {
+          onChangeEpisode(first);
           return true;
         }
-        if (playRepeat == PlayRepeat.autoPlayRelated &&
-            videoDetailCtr.plPlayerController.showRelatedVideo) {
-          return playRelated();
-        }
-        return false;
       }
-
-      final targetCid = skipPart ? seasonCid : this.cid.rawValue;
-      final currIndex = episodes.indexWhere((e) => e.cid == targetCid);
-
-      int nextIndex = currIndex + 1;
-
-      if (!isPart &&
-          videoDetailCtr.isPlayAll &&
-          currIndex == episodes.length - 2) {
-        videoDetailCtr.getMediaList();
-      }
-
-      // 列表循环
-      if (nextIndex >= episodes.length) {
-        if (isPart &&
-            (videoDetailCtr.isPlayAll || videoDetail.ugcSeason != null)) {
-          return nextPlay(skipPart: true);
-        }
-
-        if (playRepeat == PlayRepeat.listCycle) {
-          nextIndex = 0;
-        } else if (playRepeat == PlayRepeat.autoPlayRelated &&
-            videoDetailCtr.plPlayerController.showRelatedVideo) {
-          return playRelated();
-        } else {
-          return false;
-        }
-      }
-
-      int? cid = episodes[nextIndex].cid;
-      while (cid == null) {
-        nextIndex++;
-        if (nextIndex >= episodes.length) {
-          return false;
-        }
-        cid = episodes[nextIndex].cid;
-      }
-
-      if (cid != this.cid.value) {
-        onChangeEpisode(episodes[nextIndex]);
-        return true;
-      } else {
-        return false;
-      }
-    } catch (_) {
-      return false;
+      player.play(repeat: true);
+      return true;
     }
+    return mode == PlayRepeat.autoPlayRelated &&
+        player.showRelatedVideo &&
+        playRelated();
   }
 
   bool playRelated() {

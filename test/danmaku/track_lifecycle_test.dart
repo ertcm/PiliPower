@@ -415,13 +415,16 @@ void main() {
         selfSend: true,
       );
 
-      expect(controller.addDanmaku(ownComment), isFalse);
+      final original = controller.staticDanmaku.toList();
+      expect(controller.addDanmaku(ownComment), isTrue);
+      expect(controller.staticDanmaku, orderedEquals(original));
       expect(controller.scrollDanmaku.expand((track) => track), isEmpty);
 
       controller.updateOption(
         controller.option.copyWith(static2Scroll: true, hideScroll: true),
       );
-      expect(controller.addDanmaku(ownComment), isFalse);
+      expect(controller.addDanmaku(ownComment), isTrue);
+      expect(controller.staticDanmaku, orderedEquals(original));
       expect(controller.scrollDanmaku.expand((track) => track), isEmpty);
 
       controller.updateOption(controller.option.copyWith(hideScroll: false));

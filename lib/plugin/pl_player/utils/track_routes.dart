@@ -254,8 +254,25 @@ class TrackRoutes {
         current.video.isNotEmpty && message.contains(current.video);
     final audioError =
         audio != null && audio.isNotEmpty && message.contains(audio);
-    if (videoError == audioError) return null;
-    return videoError ? 'video' : 'audio';
+    if (videoError || audioError) {
+      if (videoError == audioError) return null;
+      return videoError ? 'video' : 'audio';
+    }
+    // FFmpeg sometimes only supplies a tcp endpoint. Avoid guessing if
+    // both streams use that endpoint, or multiple endpoints are reported.
+    final endpoints = RegExp(r'tcp://([A-Za-z0-9.-]+:[0-9]+)(?=[/?\s]|$)')
+        .allMatches(message)
+        .map((m) => m[1]!.toLowerCase())
+        .toSet();
+    if (endpoints.length != 1) return null;
+    bool matches(String? url) {
+      final uri = url == null ? null : Uri.tryParse(url);
+      return uri != null && endpoints.contains('${uri.host}:${uri.port}');
+    }
+
+    final videoMatches = matches(current.video);
+    if (videoMatches == matches(audio)) return null;
+    return videoMatches ? 'video' : 'audio';
   }
 
   void reject(String? url) {

@@ -82,6 +82,15 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
         _native = null;
         _nativeFailed = true;
       });
+      // A failed texture creation can coincide with sending while paused.
+      // Such messages must be painted now even if playback never resumes.
+      if (_bound && _pending.isNotEmpty) {
+        _pending.removeWhere((item) {
+          if (!item.selfSend) return false;
+          _place(item);
+          return true;
+        });
+      }
       if (!_suspended && _pending.isNotEmpty) _schedule();
     },
   );
@@ -144,15 +153,15 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
   bool _add(DanmakuContentItem<T> item) {
     if (!mounted ||
         !widget.visible ||
-        (_covered && !item.selfSend) ||
-        _canvas.option.hideWhat(item.type)) {
+        (!item.selfSend && (_covered || _canvas.option.hideWhat(item.type)))) {
       return false;
     }
+    if (item.selfSend && (_covered || _canvas.trackCount == 0)) return false;
     if (_native != null && item.type != DanmakuItemType.special) {
       if (_paused && !item.selfSend) return false;
       if (_pending.length >= 96) {
-        if (_pending.first.selfSend && !item.selfSend) return false;
-        _pending.removeFirst();
+        if (!_evictOrdinary() && !item.selfSend) return false;
+        if (_pending.length >= 96) _pending.removeFirst();
       }
       _pending.addLast(item);
       if (!_flushQueued && _native!.textureId != null) {
@@ -164,7 +173,6 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
     // Preserve self-send priority, including the upstream static-to-scroll
     // policy. Scripted effects use their own animations and exact timestamps.
     if (item.selfSend || item.type == DanmakuItemType.special) {
-      if (item.selfSend && _canvas.trackCount == 0) return false;
       return _place(item);
     }
     if (_paused) return false;
@@ -173,6 +181,17 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
     _pending.addLast(item);
     _schedule();
     return true;
+  }
+
+  bool _evictOrdinary() {
+    if (!_pending.first.selfSend) {
+      _pending.removeFirst();
+      return true;
+    }
+    for (final queued in _pending) {
+      if (!queued.selfSend) return _pending.remove(queued);
+    }
+    return false;
   }
 
   void _schedule() {
@@ -236,6 +255,11 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
             fixed[free] = fixed[at];
             fixed[at] = null;
           }
+          return true;
+        }
+        // Never silently drop the sender's fixed item or change its mode
+        // without the explicit static-to-scroll preference.
+        if (item.selfSend && (!option.static2Scroll || option.hideScroll)) {
           return true;
         }
         // No free row. Release only the incoming fixed item. The rolling

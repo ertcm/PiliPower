@@ -8,6 +8,7 @@ import 'package:PiliPlus/grpc/reply_order.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models/common/reply/reply_sort_type.dart';
 import 'package:PiliPlus/models_new/dynamic/dyn_mention/item.dart';
+import 'package:PiliPlus/pages/common/common_controller.dart';
 import 'package:PiliPlus/pages/common/publish/publish_route.dart';
 import 'package:PiliPlus/pages/common/reply/fold/reply_fold_mixin.dart';
 import 'package:PiliPlus/pages/common/reply/reply_controller.dart';
@@ -25,7 +26,8 @@ class VideoReplyReplyController extends ReplyController
     with
         GetSingleTickerProviderStateMixin,
         ReplyLocateMixin,
-        BaseReplyFoldMixin {
+        BaseReplyFoldMixin,
+        CommonReloadMixin {
   VideoReplyReplyController({
     required this.hasRoot,
     required this.id,
@@ -52,6 +54,11 @@ class VideoReplyReplyController extends ReplyController
   // DetailList with rpid returns a window around the target. Its first row
   // is normally neither the first nor the last reply in the whole thread.
   final located = false.obs;
+
+  // A targeted reload needs to reveal the selected reply. Manual sorting
+  // clears id first, so changing the order still starts at the top.
+  @override
+  bool get resetPositionOnReload => id == null;
 
   final listController = ListController();
 
@@ -142,6 +149,7 @@ class VideoReplyReplyController extends ReplyController
 
   @pragma('vm:notify-debugger-on-exception')
   void jumpToItem(int index) {
+    reload = false;
     SchedulerBinding.instance.addPostFrameCallback((_) {
       if (isClosed || this.index.value != index) return;
       colorAnimController.forward(from: 0);

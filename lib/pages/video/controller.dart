@@ -13,6 +13,7 @@ import 'package:PiliPlus/grpc/bilibili/app/listener/v1.pbenum.dart'
     show PlaylistSource;
 import 'package:PiliPlus/grpc/dm.dart';
 import 'package:PiliPlus/http/browser_ua.dart';
+import 'package:PiliPlus/http/danmaku.dart';
 import 'package:PiliPlus/http/fav.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/http/loading_state.dart';
@@ -49,6 +50,7 @@ import 'package:PiliPlus/pages/video/introduction/ugc/controller.dart';
 import 'package:PiliPlus/pages/video/medialist/view.dart';
 import 'package:PiliPlus/pages/video/note/view.dart';
 import 'package:PiliPlus/pages/video/post_panel/view.dart';
+import 'package:PiliPlus/pages/video/send_danmaku/send_format.dart';
 import 'package:PiliPlus/pages/video/send_danmaku/view.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
@@ -126,7 +128,7 @@ class VideoDetailController extends GetxController
   /// 播放器配置 画质 音质 解码格式
   final Rxn<VideoQuality> currentVideoQa = Rxn<VideoQuality>();
   AudioQuality? currentAudioQa;
-  late VideoDecodeFormatType currentDecodeFormats;
+  VideoDecodeFormatType? currentDecodeFormats;
 
   // 是否开始自动播放 存在多p的情况下，第二p需要为true
   final RxBool _autoPlay = Pref.autoPlayEnable.obs;
@@ -629,82 +631,144 @@ class VideoDetailController extends GetxController
     );
   }
 
-  ({int mode, int fontSize, Color color})? dmConfig;
-  String? savedDanmaku;
+  DanmakuSendFormat? _dmConfig;
+  String? _savedDanmaku;
+  (int, int)? _draftKey;
+  bool _sendingDanmaku = false;
 
-  /// 发送弹幕
+  /// A confirmed post belongs to the original episode and account. Waiting for
+  /// the route to finish also allows the keyboard and texture to settle.
   Future<void> showShootDanmakuSheet() async {
-    if (plPlayerController.dmState.contains(cid.value)) {
+    if (_sendingDanmaku || isClosed) return;
+    final player = plPlayerController;
+    final oid = cid.value;
+    if (player.dmState.contains(oid)) {
       SmartDialog.showToast('UP主已关闭弹幕');
       return;
     }
-    final isPlaying =
-        _autoPlay.value && plPlayerController.playerStatus.isPlaying;
-    if (isPlaying) {
-      await plPlayerController.pause();
+    final account = Accounts.main;
+    final owner = account.mid;
+    final video = bvid;
+    final episode = _episodeRevision;
+    bool sameEpisode() =>
+        !isClosed &&
+        episode == _episodeRevision &&
+        oid == cid.value &&
+        video == bvid;
+    bool sameAccount() =>
+        identical(account, Accounts.main) && owner == account.mid;
+    if (_draftKey != (oid, owner)) {
+      _savedDanmaku = null;
+      _dmConfig = null;
+      _draftKey = (oid, owner);
     }
-    await Get.key.currentState!.push(
-      PublishRoute(
-        pageBuilder: (buildContext, animation, secondaryAnimation) {
+    final wasPlaying =
+        ownsPlayer && _autoPlay.value && player.playerStatus.isPlaying;
+    _sendingDanmaku = true;
+    try {
+      if (wasPlaying) await player.pause();
+      if (!sameEpisode() || !sameAccount() || _covered) return;
+      final progress = player.cid == oid
+          ? player.positionInMilliseconds.clamp(0, 0x7fffffff)
+          : 0;
+      final revision = player.seekRevision;
+      final initial =
+          (_savedDanmaku?.isNotEmpty == true ? _dmConfig : null) ??
+          DanmakuSendFormat.preset ??
+          _dmConfig ??
+          DanmakuSendFormat.standard;
+      final route = PublishRoute<SentDanmaku>(
+        pageBuilder: (context, animation, secondaryAnimation) {
           final child = SendDanmakuPanel(
-            cid: cid.value,
-            bvid: bvid,
-            progress: plPlayerController.positionInMilliseconds,
-            initialValue: savedDanmaku,
-            onSave: (danmaku) => savedDanmaku = danmaku,
-            onSuccess: (danmakuModel) {
-              savedDanmaku = null;
-              plPlayerController.danmakuController?.addDanmaku(danmakuModel);
+            initialValue: _savedDanmaku,
+            initialFormat: initial,
+            vip: Accounts.isMainVip,
+            onSave: (text) => _savedDanmaku = text,
+            onSaveFormat: (format) => _dmConfig = format,
+            post: (submission) async {
+              if (!sameEpisode() || !sameAccount()) {
+                return const Error('当前视频或账号已切换，请重新打开弹幕面板');
+              }
+              if (!account.isLogin) return const Error('请先登录后再发送弹幕');
+              final format = submission.format;
+              if (format.colorful && !Accounts.isMainVip) {
+                return const Error('当前账号无法发送会员渐变色，请选择普通颜色');
+              }
+              return DanmakuHttp.shootDanmaku(
+                oid: oid,
+                bvid: video,
+                progress: progress,
+                msg: submission.text,
+                mode: format.mode,
+                fontSize: format.fontSize,
+                color: format.colorful ? null : format.rgb,
+                colorful: format.colorful,
+              );
             },
-            dmConfig: dmConfig,
-            onSaveDmConfig: (dmConfig) => this.dmConfig = dmConfig,
           );
-          if (plPlayerController.darkVideoPage) {
-            return Theme(data: ThemeUtils.darkTheme, child: child);
-          }
-          return child;
+          return player.darkVideoPage
+              ? Theme(data: ThemeUtils.darkTheme, child: child)
+              : child;
         },
-      ),
-    );
-    if (isPlaying) {
-      plPlayerController.play();
+      );
+      final sent = await Get.key.currentState!.push(route);
+      await route.completed;
+      if (!sameEpisode() || !sameAccount() || _covered) return;
+      if (wasPlaying && ownsPlayer && player.visible) unawaited(player.play());
+      if (sent == null) return;
+      _savedDanmaku = null;
+      if (!ownsPlayer || !player.visible) {
+        SmartDialog.showToast('发送成功，当前播放器不可见');
+        return;
+      }
+      final item = sent.submission.confirmed(
+        id: sent.id,
+        midHash: player.midHash,
+      );
+      player.sentEchoes.record(
+        cid: oid,
+        owner: owner,
+        progress: progress,
+        revision: revision,
+        item: item,
+      );
+      bool enabled() =>
+          player.enableShowDanmaku.value && player.danmakuOpacity.value > 0;
+      final inserted = await deliverSentDanmaku(
+        current: () =>
+            sameEpisode() &&
+            sameAccount() &&
+            ownsPlayer &&
+            enabled() &&
+            player.visible &&
+            revision == player.seekRevision,
+        insert: () => player.danmakuController?.addDanmaku(item) ?? false,
+      );
+      if (!sameEpisode() || !sameAccount() || !ownsPlayer) return;
+      SmartDialog.showToast(
+        inserted
+            ? '发送成功'
+            : !enabled()
+            ? '发送成功，本机已关闭弹幕或透明度为零'
+            : '发送成功，当前画面未显示这条弹幕',
+      );
+    } finally {
+      _sendingDanmaku = false;
     }
   }
 
   VideoItem findVideoByQa(int qa, {bool setCodecs = false}) {
-    /// 根据currentVideoQa和currentDecodeFormats 重新设置videoUrl
-    final videoList = data.dash?.video?.where((i) => i.id == qa).toList();
-    if (videoList == null || videoList.isEmpty) return firstVideo;
-
-    final currentCodes = currentDecodeFormats.codes;
-    VideoItem? bestVideo;
-    int bestIndex = preferCodecs.length;
-    for (final video in videoList) {
-      final codecs = video.codecs ?? '';
-      if (currentCodes.any(codecs.startsWith)) {
-        return video;
-      }
-      for (int i = 0; i < bestIndex; i++) {
-        if (preferCodecs[i].codes.any(codecs.startsWith)) {
-          bestIndex = i;
-          bestVideo = video;
-          break;
-        }
-      }
-    }
-
-    if (setCodecs) {
-      if (bestIndex < preferCodecs.length) {
-        currentDecodeFormats = preferCodecs[bestIndex];
-      } else {
-        currentDecodeFormats = VideoUtils.selectCodec(
-          videoList.map((item) => item.codecs ?? ''),
-          preferCodecs,
-        );
-      }
-    }
-
-    return bestVideo ?? videoList.first;
+    final tracks = data.dash?.video;
+    if (tracks == null || !tracks.any((v) => v.id == qa)) return firstVideo;
+    // A fallback on a restricted tier must not become a manual preference.
+    final (format, track) = VideoUtils.selectTrack(
+      tracks,
+      qa,
+      tvCodecOrder(preferCodecs, _capabilities),
+      manual: _manualCodec,
+    );
+    if (setCodecs) currentDecodeFormats = format;
+    return track;
   }
 
   /// 更新画质、音质
@@ -716,18 +780,24 @@ class VideoDetailController extends GetxController
   int get _decoderKey => plPlayerController.hwdec?.hashCode ?? 0;
 
   void selectCodec(VideoDecodeFormatType format) {
-    _manualCodec = currentDecodeFormats = format;
+    if (isClosed || isQuerying || isFileSource || !ownsPlayer) return;
+    _manualCodec = format;
     updatePlayer();
   }
 
   bool _switchCodec(Duration confirmed) {
-    if (!ownsPlayer || isQuerying || _manualCodec != null || isFileSource) {
+    if (!ownsPlayer ||
+        isQuerying ||
+        (_manualCodec != null && currentDecodeFormats == _manualCodec) ||
+        isFileSource) {
       return false;
     }
     final videos = data.dash?.video;
     final quality = firstVideo.id;
     if (videos == null) return false;
-    _failedCodecs.add(currentDecodeFormats);
+    final current = currentDecodeFormats;
+    if (current == null) return false;
+    _failedCodecs.add(current);
     for (final codec in tvCodecOrder(
       preferCodecs,
       _capabilities,
@@ -783,7 +853,10 @@ class VideoDetailController extends GetxController
       ..isBuffering.value = false
       ..buffered.value = 0;
 
-    firstVideo = findVideoByQa(currentVideoQa.code, setCodecs: true);
+    if (currentVideoQa.code != firstVideo.id ||
+        (_manualCodec != null && _manualCodec != currentDecodeFormats)) {
+      firstVideo = findVideoByQa(currentVideoQa.code, setCodecs: true);
+    }
     videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls);
 
     /// 根据currentAudioQa 重新设置audioUrl
@@ -929,13 +1002,13 @@ class VideoDetailController extends GetxController
       quality: quality,
       audioQuality: audio ?? plPlayerController.cacheAudioQa,
       codecs: [
-        codec,
+        ?codec,
         ...tvCodecOrder(preferCodecs, _capabilities).where((c) => c != codec),
       ],
     );
     // A refresh must not silently discard a manually selected stream.
     if (stream.video.id != quality ||
-        (chosen != null && stream.codec != chosen) ||
+        (chosen != null && codec == chosen && stream.codec != chosen) ||
         (audio != null && stream.audio?.code != audio) ||
         (language != null &&
             response.curLanguage != null &&
@@ -1198,14 +1271,17 @@ class VideoDetailController extends GetxController
         audioQuality: plPlayerController.cacheAudioQa,
         codecs: order,
       );
+      final currentFormat = stream.codec;
       final hint =
           _manualCodec ??
-          tvCodecHints.lookup(
-            cid: cid.value,
-            quality: stream.video.id,
-            decoder: _decoderKey,
-            original: stream.codec,
-          );
+          (currentFormat == null
+              ? null
+              : tvCodecHints.lookup(
+                  cid: cid.value,
+                  quality: stream.video.id,
+                  decoder: _decoderKey,
+                  original: currentFormat,
+                ));
       if (hint != null && hint != stream.codec) {
         stream = VideoUtils.resolveStreams(
           response,
@@ -1622,7 +1698,7 @@ class VideoDetailController extends GetxController
     videoState.value = false;
 
     // danmaku
-    savedDanmaku = null;
+    _savedDanmaku = null;
 
     // subtitle
     subtitles.clear();

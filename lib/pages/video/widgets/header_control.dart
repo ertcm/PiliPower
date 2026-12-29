@@ -118,11 +118,20 @@ class HeaderControl extends StatefulWidget {
   }
 
   static Future<bool> deleteDanmaku(int id, int cid) async {
+    final player = PlPlayerController.instance;
+    final owner = Accounts.main;
     final res = await DanmakuHttp.danmakuRecall(
       cid: cid,
       id: id,
     );
     if (res.isSuccess) {
+      if (player != null &&
+          identical(player, PlPlayerController.instance) &&
+          player.cid == cid &&
+          identical(owner, Accounts.main) &&
+          owner.isLogin) {
+        player.sentEchoes.recall(cid: cid, owner: owner.mid, id: id);
+      }
       SmartDialog.showToast('删除成功');
       return true;
     } else {
@@ -554,7 +563,7 @@ class HeaderControlState extends State<HeaderControl>
                     leading: const Icon(Icons.av_timer_outlined, size: 20),
                     title: const Text('解码格式', style: titleStyle),
                     subtitle: Text(
-                      '当前解码格式 ${videoDetailCtr.currentDecodeFormats.description}',
+                      '当前解码格式 ${videoDetailCtr.currentDecodeFormats?.description ?? '未知'}',
                       style: subTitleStyle,
                     ),
                   ),
@@ -804,8 +813,21 @@ class HeaderControlState extends State<HeaderControl>
     final VideoQuality? currentVideoQa = videoDetailCtr.currentVideoQa.value;
     if (currentVideoQa == null) return;
 
-    final List<FormatItem> videoFormat = videoInfo.supportFormats!;
-    final availableQa = videoInfo.dash!.video!.availableVideoQualities;
+    final videos = videoInfo.dash?.video;
+    if (videos == null || videos.isEmpty) {
+      SmartDialog.showToast('当前视频不支持选择画质');
+      return;
+    }
+    final availableQa = videos.availableVideoQualities;
+    final formats = {
+      for (final format in videoInfo.supportFormats ?? const <FormatItem>[])
+        if (format.quality case final q? when q > 0) q: format,
+    };
+    for (final q in availableQa) {
+      formats.putIfAbsent(q, () => FormatItem(quality: q));
+    }
+    final videoFormat = formats.values.toList()
+      ..sort((a, b) => b.quality!.compareTo(a.quality!));
 
     showBottomSheet_(
       (context, setState) {
@@ -876,14 +898,18 @@ class HeaderControlState extends State<HeaderControl>
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 20,
                       ),
-                      title: Text(item.newDesc!),
+                      title: Text(
+                        item.newDesc ??
+                            item.displayDesc ??
+                            VideoQuality.fromCode(item.quality!).desc,
+                      ),
                       trailing: isCurr
                           ? Icon(
                               Icons.done,
                               color: theme.colorScheme.primary,
                             )
                           : Text(
-                              item.format!,
+                              item.format ?? '',
                               style: subTitleStyle,
                             ),
                     );
@@ -980,18 +1006,14 @@ class HeaderControlState extends State<HeaderControl>
 
   // 选择解码格式
   void showSetDecodeFormats() {
-    final firstCode = videoDetailCtr.firstVideo.quality.code;
-    // 当前视频可用的解码格式
-    final videoFormat = videoInfo.supportFormats!;
-
-    final list = videoFormat.firstWhere((e) => e.quality == firstCode).codecs;
-    if (list == null) {
+    final list = VideoUtils.tracksForQuality(
+      videoInfo.dash?.video ?? const <VideoItem>[],
+      videoDetailCtr.firstVideo.id,
+    ).entries.toList();
+    if (list.isEmpty) {
       SmartDialog.showToast('当前视频不支持选择解码格式');
       return;
     }
-
-    // 当前选中的解码格式
-    final curCodecs = videoDetailCtr.currentDecodeFormats.codes;
     showBottomSheet_(
       (context, setState) {
         final colorScheme = ColorScheme.of(context);
@@ -1015,9 +1037,10 @@ class HeaderControlState extends State<HeaderControl>
                       SliverList.builder(
                         itemCount: list.length,
                         itemBuilder: (context, index) {
-                          final item = list[index];
-                          final format = VideoDecodeFormatType.fromString(item);
-                          final isCurr = curCodecs.any(item.startsWith);
+                          final format = list[index].key;
+                          final item = list[index].value.codecs ?? '';
+                          final isCurr =
+                              videoDetailCtr.currentDecodeFormats == format;
                           return ListTile(
                             dense: true,
                             onTap: () {
@@ -1465,7 +1488,7 @@ class HeaderControlState extends State<HeaderControl>
       itemCount: list.length,
       itemBuilder: (context, index) {
         final item = list[index];
-        final extra = item.content.extra! as VideoDanmaku;
+        final extra = item.content.extra;
         return ListTile(
           dense: true,
           contentPadding: const EdgeInsets.symmetric(horizontal: 14),
@@ -1474,62 +1497,70 @@ class HeaderControlState extends State<HeaderControl>
             item.content.text,
             style: const TextStyle(fontSize: 14),
           ),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Builder(
-                builder: (context) => Stack(
-                  clipBehavior: Clip.none,
+          trailing: extra is! VideoDanmaku || extra.id <= 0
+              ? null
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    iconButton(
-                      onPressed: () async {
-                        if (await HeaderControl.likeDanmaku(
-                              extra,
-                              plPlayerController.cid!,
-                            ) &&
-                            context.mounted) {
-                          (context as Element).markNeedsBuild();
-                        }
-                      },
-                      icon: extra.isLike
-                          ? const Icon(CustomIcons.player_dm_tip_like_solid)
-                          : const Icon(CustomIcons.player_dm_tip_like),
-                    ),
-                    if (extra.like > 0)
-                      Positioned(
-                        left: 24.5,
-                        top: 1.5,
-                        child: Text(
-                          extra.like.toString(),
-                          style: const TextStyle(
-                            fontSize: 10.5,
-                            letterSpacing: 0,
-                            // fontWeight: FontWeight.bold,
+                    Builder(
+                      builder: (context) => Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          iconButton(
+                            onPressed: () async {
+                              if (await HeaderControl.likeDanmaku(
+                                    extra,
+                                    plPlayerController.cid!,
+                                  ) &&
+                                  context.mounted) {
+                                (context as Element).markNeedsBuild();
+                              }
+                            },
+                            icon: extra.isLike
+                                ? const Icon(
+                                    CustomIcons.player_dm_tip_like_solid,
+                                  )
+                                : const Icon(CustomIcons.player_dm_tip_like),
                           ),
+                          if (extra.like > 0)
+                            Positioned(
+                              left: 24.5,
+                              top: 1.5,
+                              child: Text(
+                                extra.like.toString(),
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  letterSpacing: 0,
+                                  // fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (item.content.selfSend)
+                      iconButton(
+                        onPressed: () async {
+                          if (await HeaderControl.deleteDanmaku(
+                            extra.id,
+                            plPlayerController.cid!,
+                          )) {
+                            item.expired = true;
+                          }
+                        },
+                        icon: const Icon(CustomIcons.player_dm_tip_recall),
+                      )
+                    else
+                      iconButton(
+                        onPressed: () => HeaderControl.reportDanmaku(
+                          context,
+                          extra: extra,
+                          ctr: plPlayerController,
                         ),
+                        icon: const Icon(CustomIcons.player_dm_tip_back),
                       ),
                   ],
                 ),
-              ),
-              if (item.content.selfSend)
-                iconButton(
-                  onPressed: () => HeaderControl.deleteDanmaku(
-                    extra.id,
-                    plPlayerController.cid!,
-                  ).then((_) => item.expired = true),
-                  icon: const Icon(CustomIcons.player_dm_tip_recall),
-                )
-              else
-                iconButton(
-                  onPressed: () => HeaderControl.reportDanmaku(
-                    context,
-                    extra: extra,
-                    ctr: plPlayerController,
-                  ),
-                  icon: const Icon(CustomIcons.player_dm_tip_back),
-                ),
-            ],
-          ),
         );
       },
     );

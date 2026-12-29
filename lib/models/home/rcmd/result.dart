@@ -15,6 +15,10 @@ class RcmdVideoItemAppModel extends BaseRcmdVideoItemModel {
     aid = json['player_args']?['aid'] ?? parseIntOrNull(json['param']);
     bvid = json['bvid'] ?? IdUtils.av2bv(aid!);
     cid = json['player_args']?['cid'];
+    pubdate =
+        BaseRcmdVideoItemModel.publishedAt(json['pubdate']) ??
+        BaseRcmdVideoItemModel.publishedAt(json['args']?['pubdate']) ??
+        BaseRcmdVideoItemModel.publishedAt(json['player_args']?['pubdate']);
     cover = json['cover'];
     stat = RcmdStat.fromJson(json);
     // 改用player_args中的duration作为原始数据（秒数）
@@ -63,9 +67,13 @@ class RcmdStat extends BaseStat {
 class RcmdOwner extends BaseOwner {
   RcmdOwner.fromJson(Map<String, dynamic> json, String? goto) {
     name = goto == 'av'
-        ? (json['args']?['up_name'] ?? '')
+        ? (json['args']?['up_name'] ?? json['owner']?['name'] ?? '')
         : (json['desc_button']?['text'] ?? '');
-    mid = json['args']?['up_id'] ?? 0;
+    mid =
+        int.tryParse(
+          (json['args']?['up_id'] ?? json['owner']?['mid']).toString(),
+        ) ??
+        0;
   }
 }
 

@@ -1,5 +1,7 @@
 import com.example.piliplus.TvDmRules;
 import com.example.piliplus.TvDmTracks;
+import com.example.piliplus.TvDmInbox;
+import com.example.piliplus.TvDmMessage;
 
 class TvDanmakuCheck {
     static TvDmRules rules(int rows, boolean massive, boolean convert) {
@@ -7,6 +9,97 @@ class TvDanmakuCheck {
     }
     static void expect(boolean ok) {
         if (!ok) throw new AssertionError();
+    }
+
+    static void checkSelfSends() {
+        var inbox = new TvDmInbox();
+        var mine = new TvDmMessage("own", 0xffe85190, 1, true, true, 0);
+        var ordinary = new TvDmMessage("ordinary", 0xffffffff, 0, false, false, 0);
+        for (int i = 0; i < 150; i++) inbox.offer(ordinary, false);
+        inbox.offer(mine, true);
+        expect(inbox.poll(0, true) == mine);
+        inbox.retry(mine, 0);
+        expect(!inbox.ready(0, true) && inbox.poll(0, true) == null);
+        expect(inbox.poll(0, false) == ordinary);
+        expect(inbox.poll(1, true) == mine);
+        expect(mine.getColor() == 0xffe85190 && mine.getColorful());
+        inbox.clear();
+        inbox.offer(ordinary, true);
+        expect(inbox.getSize() == 0);
+        for (int i = 0; i < 100; i++) {
+            inbox.offer(new TvDmMessage("mine" + i, 0xffffffff, 1, true, false, 0), true);
+        }
+        expect(inbox.getSize() == 8);
+        inbox.clear();
+        expect(!inbox.ready(2, false));
+
+        // Pause and buffer freeze both the existing and the newly sent text.
+        var lanes = new TvDmTracks<String>(rules(1, false, false));
+        lanes.setPaused(true);
+        expect(lanes.add(0, 120, true, 100, () -> "paused"));
+        var own = lanes.getItems().get(0);
+        expect(own.getX() == 872f);
+        lanes.advance(1_000_000_000L);
+        lanes.advance(80_000_000_000L);
+        expect(own.getAge() == 0f && own.getX() == 872f);
+        lanes.setPaused(false);
+        lanes.advance(90_000_000_000L);
+        expect(own.getAge() == 0f);
+        lanes.advance(90_016_000_000L);
+        expect(own.getX() < 872f);
+        lanes.clear();
+        expect(lanes.add(0, 120, true, 100, () -> "pause before first frame"));
+        lanes.setPaused(true);
+        expect(lanes.getItems().get(0).getX() == 872f);
+        lanes.clear();
+        lanes.setPaused(false);
+        expect(lanes.add(0, 120, true, 100, () -> "pause during entry"));
+        lanes.advance(1_000_000_000L);
+        lanes.advance(1_016_000_000L);
+        lanes.setPaused(true);
+        expect(lanes.getItems().get(0).getX() == 872f);
+        lanes.clear();
+        lanes.setPaused(false);
+
+        // When fixed and rolling slots are both unavailable, keep the fixed
+        // type. Never evict the original. Retry a later self-send on expiry.
+        for (int type : new int[] {1, 2}) {
+            lanes.update(rules(1, false, true));
+            expect(lanes.add(type, 200, false, 100, () -> "fixed"));
+            var original = lanes.getItems().get(0);
+            expect(lanes.add(type, 120, true, 100, () -> "own fixed"));
+            var extra = lanes.getItems().get(1);
+            expect(extra.getOwn() && extra.getType() == type);
+            expect(extra.getX() > original.getX() + original.getWidth());
+            expect(!lanes.add(type, 120, true, 100, () -> "cannot crowd"));
+            expect(lanes.getItems().get(0) == original && lanes.getItems().size() == 2);
+            expect(lanes.add(3 - type, 120, true, 100, () -> "opposite edge"));
+            var opposite = lanes.getItems().get(2);
+            expect(opposite.getX() + opposite.getWidth() < original.getX());
+            lanes.advance(1_000_000_000L);
+            lanes.advance(6_000_000_000L);
+            expect(lanes.getItems().size() == 2 && lanes.getItems().get(0) == extra);
+            lanes.advance(6_600_000_000L);
+            lanes.advance(10_000_000_000L);
+            expect(lanes.getItems().isEmpty());
+            lanes.clear();
+        }
+
+        lanes.update(new TvDmRules(1000, 3, 5000, 1000, true, false, false, true, true, true));
+        for (int type = 0; type < 3; type++) {
+            expect(!lanes.add(type, 100, false, 10, () -> "filtered"));
+            expect(lanes.add(type, 100, true, 10, () -> "self"));
+        }
+        expect(!lanes.add(9, 100, true, 10, () -> "invalid"));
+        expect(lanes.getItems().size() == 3);
+        lanes.clear();
+        lanes.update(rules(0, false, false));
+        inbox.offer(mine, true);
+        expect(!lanes.add(1, 100, true, 10, () -> "zero size"));
+        inbox.retry(inbox.poll(lanes.getRevision(), true), lanes.getRevision());
+        expect(!inbox.ready(lanes.getRevision(), true));
+        lanes.update(rules(1, false, false));
+        expect(inbox.poll(lanes.getRevision(), true) == mine);
     }
 
     // Keep this reproducible. A full set of lanes or a self-send may
@@ -49,6 +142,7 @@ class TvDanmakuCheck {
     }
 
     public static void main(String[] args) {
+        checkSelfSends();
         checkMixedBursts();
         var lanes = new TvDmTracks<String>(rules(1, false, false));
         expect(lanes.add(0, 100, false, 100, () -> "first"));
@@ -149,13 +243,14 @@ class TvDanmakuCheck {
         lanes.update(rules(1, false, false));
         expect(lanes.getMoving() == 1);
         expect(lanes.getItems().size() == 3);
-        expect(!lanes.add(1, 100, true, 10, () -> "no implicit conversion"));
+        expect(lanes.add(1, 100, true, 10, () -> "no implicit conversion"));
+        expect(lanes.getItems().get(3).getType() == 1);
         int before = lanes.getScrollRemoved();
         lanes.update(rules(0, false, false));
         lanes.freeze();
         lanes.advance(1_000_000_000L);
         lanes.advance(6_000_000_000L);
-        expect(lanes.getMoving() == 1 && lanes.getItems().size() == 1);
+        expect(lanes.getMoving() == 1 && lanes.getItems().size() == 2);
         lanes.advance(12_000_000_000L);
         expect(lanes.getMoving() == 0 && before == lanes.getScrollRemoved());
         lanes.clear();
@@ -163,8 +258,9 @@ class TvDanmakuCheck {
         expect(lanes.add(2, 1300, true, 10, () -> "converted"));
         expect(lanes.getItems().get(0).getType() == 0);
         lanes.update(new TvDmRules(1000, 1, 5000, 1000, true, false, false, true, false, false));
-        expect(lanes.getItems().isEmpty());
-        expect(!lanes.add(0, 100, true, 10, () -> "filtered"));
+        expect(lanes.getItems().size() == 1 && lanes.getItems().get(0).getOwn());
+        expect(!lanes.add(0, 100, false, 10, () -> "filtered"));
+        lanes.clear();
         lanes.update(rules(2, true, true));
         for (int i = 0; i < 500; i++) lanes.add(0, 100, false, 1024 * 1024, () -> "burst");
         expect(lanes.getItems().size() == 20);

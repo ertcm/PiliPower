@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:PiliPlus/common/constants.dart';
 import 'package:PiliPlus/common/widgets/view_safe_area.dart';
 import 'package:PiliPlus/grpc/dyn.dart';
+import 'package:PiliPlus/grpc/im.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/msg.dart';
 import 'package:PiliPlus/http/user.dart';
@@ -56,7 +57,8 @@ class MainController extends GetxController
   late bool hasHome = false;
   late final homeController = Get.putOrFind(HomeController.new);
 
-  late final disableLikeMsg = Pref.disableLikeMsg;
+  late bool disableLikeMsg = Pref.disableLikeMsg;
+  int _unreadGeneration = 0;
   late DynamicBadgeMode msgBadgeMode = Pref.msgBadgeMode;
   late Set<MsgUnReadType> msgUnReadTypes = Pref.msgUnReadTypeV2;
   late final RxnString msgUnReadCount = RxnString(null);
@@ -220,6 +222,7 @@ class MainController extends GetxController
   }
 
   void clearUnreadMsg() {
+    _unreadGeneration++;
     msgUnReadCount.value = null;
   }
 
@@ -232,9 +235,28 @@ class MainController extends GetxController
       return;
     }
 
-    final res = await Future.wait([_msgUnread(), _msgFeedUnread()]);
-
-    final count = res.sum;
+    final generation = ++_unreadGeneration;
+    final res = await ImGrpc.getTotalUnread();
+    if (isClosed || generation != _unreadGeneration) return;
+    int count = 0;
+    if (res case Success(:final response)) {
+      final unread = response.msgFeedUnread.unread;
+      final pm = response.sessionSingleUnread;
+      for (final type in msgUnReadTypes) {
+        count += switch (type) {
+          MsgUnReadType.pm => (pm.followUnread + pm.unfollowUnread).toInt(),
+          MsgUnReadType.reply => unread['reply']?.toInt() ?? 0,
+          MsgUnReadType.at => unread['at']?.toInt() ?? 0,
+          MsgUnReadType.like =>
+            disableLikeMsg ? 0 : unread['like']?.toInt() ?? 0,
+          MsgUnReadType.sysMsg => unread['sys_msg']?.toInt() ?? 0,
+        };
+      }
+    } else {
+      // Preserve badge support on connections where gRPC is unavailable.
+      count = (await Future.wait([_msgUnread(), _msgFeedUnread()])).sum;
+      if (isClosed || generation != _unreadGeneration) return;
+    }
 
     final countStr = count == 0
         ? null
@@ -402,6 +424,7 @@ class MainController extends GetxController
 
   @override
   void onChangeAccount(bool isLogin) {
+    clearUnreadMsg();
     if (isLogin) {
       queryUnreadMsg();
       getUnreadDynamic();

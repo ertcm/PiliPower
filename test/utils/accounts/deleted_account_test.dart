@@ -5,6 +5,7 @@ import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart';
 
@@ -25,7 +26,10 @@ void main() {
     tempDir = await Directory.systemTemp.createTemp('piliplus-account-test-');
     Hive.init(tempDir.path);
     GStorage.regAdapter();
+    GStorage.setting = await Hive.openBox('setting');
+    await GStorage.setting.put(SettingBoxKey.buvid, 'test-device-id');
     Accounts.account = await Hive.openBox<LoginAccount>('account');
+    GStorage.localCache = await Hive.openBox('localCache');
   });
 
   setUp(() => Accounts.account.clear());
@@ -45,6 +49,23 @@ void main() {
       await old.onChange();
       await clearing;
       expect(Accounts.account.isEmpty, isTrue);
+    },
+  );
+
+  test(
+    'switch profiles stay private to saved accounts and disappear on reset',
+    () async {
+      final account = _account();
+      await account.saveLogin();
+      await Accounts.cacheAccountProfile(123, face: 'faceA', uname: 'nameA');
+      await Accounts.cacheAccountProfile(456, face: 'faceB');
+      expect(Accounts.getAccountProfile(123).face, 'faceA');
+      expect(Accounts.getAccountProfile(123).uname, 'nameA');
+      expect(Accounts.getAccountProfile(456).face, isNull);
+      await Accounts.clearSaved();
+      expect(Accounts.getAccountProfile(123).face, isNull);
+      await Accounts.cacheAccountProfile(123, face: 'late');
+      expect(Accounts.getAccountProfile(123).face, isNull);
     },
   );
 

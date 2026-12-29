@@ -4,21 +4,18 @@ import 'package:PiliPlus/http/msg.dart';
 import 'package:PiliPlus/models/common/dynamic/dynamics_type.dart';
 import 'package:PiliPlus/models/dynamics/result.dart';
 import 'package:PiliPlus/pages/common/common_controller.dart';
-import 'package:PiliPlus/pages/common/common_list_controller.dart';
 import 'package:PiliPlus/pages/dynamics/controller.dart';
+import 'package:PiliPlus/pages/dynamics/feed_controller.dart';
 import 'package:PiliPlus/pages/main/controller.dart';
 import 'package:PiliPlus/services/account_service.dart';
 import 'package:PiliPlus/utils/extension/scroll_controller_ext.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 
-class DynamicsTabController
-    extends CommonListController<DynamicsDataModel, DynamicItemModel>
-    with AccountMixin, RefreshImplMixin {
+class DynamicsTabController extends DynamicFeedController
+    with AccountMixin, RefreshImplMixin, CommonReloadMixin {
   DynamicsTabController({required this.dynamicsType});
   final DynamicsTabType dynamicsType;
-
-  String? offset;
 
   late final mainController = Get.find<MainController>();
   final dynamicsController = Get.find<DynamicsController>();
@@ -34,14 +31,7 @@ class DynamicsTabController
     if (dynamicsType == .all) {
       mainController.setDynCount();
     }
-    offset = null;
     return super.onRefresh();
-  }
-
-  @override
-  List<DynamicItemModel>? getDataList(DynamicsDataModel response) {
-    offset = response.offset;
-    return response.items;
   }
 
   @override

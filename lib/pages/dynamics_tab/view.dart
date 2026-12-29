@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:PiliPlus/common/widgets/flutter/refresh_indicator.dart';
 import 'package:PiliPlus/common/widgets/loading_widget/http_error.dart';
+import 'package:PiliPlus/common/widgets/scroll_physics.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models/common/dynamic/dynamics_type.dart';
 import 'package:PiliPlus/models/dynamics/result.dart';
@@ -53,15 +54,17 @@ class _DynamicsTabPageState extends State<DynamicsTabPage>
       key: controller.refreshKey,
       onRefresh: onRefresh,
       child: CustomScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
+        physics: ReloadScrollPhysics(controller: controller),
         controller: controller.scrollController,
         slivers: [
           SliverPadding(
-            padding: const EdgeInsets.only(bottom: 100),
+            padding: const EdgeInsets.only(bottom: 8),
             sliver: buildPage(
               Obx(() => _buildBody(controller.loadingState.value)),
             ),
           ),
+          controller.continuation,
+          const SliverToBoxAdapter(child: SizedBox(height: 92)),
         ],
       ),
     );
@@ -86,6 +89,8 @@ class _DynamicsTabPageState extends State<DynamicsTabPage>
                           _itemBuilder(response, index),
                       itemCount: response.length,
                     )
+            : controller.canContinue
+            ? const SliverToBoxAdapter()
             : HttpError(onReload: controller.onReload),
       Error(:final errMsg) => HttpError(
         errMsg: errMsg,
@@ -96,7 +101,7 @@ class _DynamicsTabPageState extends State<DynamicsTabPage>
 
   Widget _itemBuilder(List<DynamicItemModel> list, int index) {
     if (index == list.length - 1) {
-      controller.onLoadMore();
+      controller.loadMoreIfNeeded();
     }
     final item = list[index];
     return DynamicPanel(

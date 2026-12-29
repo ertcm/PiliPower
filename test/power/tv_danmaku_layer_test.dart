@@ -219,6 +219,44 @@ void main() {
     },
   );
 
+  testWidgets(
+    'busy moving lanes keep a paused top post without displacing a row',
+    (tester) async {
+      await layer(tester, area: .25);
+      burst(controller.trackCount);
+      await frames(tester, 6);
+      final moving = controller.scrollDanmaku.expand((lane) => lane).toList();
+      expect(moving.length, controller.trackCount);
+      for (final item in moving) {
+        item.xPosition = 400 - item.width / 2;
+      }
+      controller.pause();
+      controller.updateOption(
+        controller.option.copyWith(hideTop: true, static2Scroll: false),
+      );
+      final post = DanmakuContentItem<int>(
+        'own',
+        type: DanmakuItemType.top,
+        selfSend: true,
+        isColorful: true,
+      );
+      expect(controller.addDanmaku(post), isTrue);
+      await tester.pump();
+      expect(controller.staticDanmaku.nonNulls.single.content, same(post));
+      expect(
+        controller.scrollDanmaku.expand((lane) => lane),
+        orderedEquals(moving),
+      );
+      expect(controller.isRunning(), isFalse);
+      expect(
+        controller.addDanmaku(
+          DanmakuContentItem('other', type: DanmakuItemType.top),
+        ),
+        isFalse,
+      );
+    },
+  );
+
   testWidgets('busy lanes allow a short fixed item before crossing', (
     tester,
   ) async {
@@ -441,6 +479,35 @@ void main() {
     },
   );
 
+  testWidgets('a VIP post has a colored fill even without a stroke', (
+    tester,
+  ) async {
+    await layer(tester);
+    controller.updateOption(controller.option.copyWith(strokeWidth: 0));
+    controller.pause();
+    final post = DanmakuContentItem<int>(
+      'MMMMMM',
+      type: DanmakuItemType.top,
+      selfSend: true,
+      isColorful: true,
+    );
+    expect(controller.addDanmaku(post), isTrue);
+    await tester.pump();
+    final image = controller.staticDanmaku.nonNulls.single.image!;
+    final data = await tester.runAsync(image.toByteData);
+    final rgba = data!.buffer.asUint8List();
+    var pink = 0;
+    var blue = 0;
+    for (var i = 0; i < rgba.length; i += 4) {
+      if (rgba[i + 3] < 185) continue;
+      if (rgba[i] - rgba[i + 2] > 25) pink++;
+      if (rgba[i + 2] - rgba[i] > 25) blue++;
+    }
+    expect(pink, greaterThan(10));
+    expect(blue, greaterThan(10));
+    controller.clear();
+  });
+
   testWidgets('TV opacity changes keep positions, rasters and paused state', (
     tester,
   ) async {
@@ -592,7 +659,8 @@ void main() {
       await frames(tester, n + 1);
       expect(controller.staticDanmaku.nonNulls.length, n);
       // canvas_danmaku #20: no implicit conversion of a self-sent static item.
-      expect(controller.addDanmaku(fixed('own', own: true)), isFalse);
+      expect(controller.addDanmaku(fixed('own', own: true)), isTrue);
+      expect(controller.staticDanmaku.nonNulls.length, n);
       expect(scroll(), isEmpty);
       controller.updateOption(controller.option.copyWith(static2Scroll: true));
       controller.addDanmaku(fixed('fallback'));

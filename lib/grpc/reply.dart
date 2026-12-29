@@ -12,6 +12,7 @@ import 'package:fixnum/fixnum.dart';
 
 abstract final class ReplyGrpc {
   static bool antiGoodsReply = Pref.antiGoodsReply;
+  static bool antiVoteReply = Pref.antiVoteReply;
   static var blockAtOnlyReply = Pref.blockAtOnlyReply;
   static var blockReplyAtCount = Pref.blockReplyAtCount;
   static RegExp replyRegExp = _legacyPattern();
@@ -47,6 +48,13 @@ abstract final class ReplyGrpc {
             reply.content.urls.values.any(_hasGoods)) ||
         reply.content.message.contains(Constants.goodsUrlPrefix);
   }
+
+  static final _voteRegExp = RegExp(r'\{vote:\d+\}');
+
+  static bool containsVote(ReplyInfo reply) =>
+      reply.replyControl.hasVoteOption() ||
+      reply.content.hasVote() ||
+      _voteRegExp.hasMatch(reply.content.message);
 
   static bool _blockAtOnlyReply(ReplyInfo reply) {
     if (!blockAtOnlyReply) return false;
@@ -108,6 +116,7 @@ abstract final class ReplyGrpc {
         _blockReplyAtCount(reply) ||
         _blockAtOnlyReply(reply) ||
         (antiGoodsReply && _needRemoveGoodGrpc(reply)) ||
+        (antiVoteReply && containsVote(reply)) ||
         (enableFilter && replyRegExp.hasMatch(reply.content.message)) ||
         ReplyKeywords.changes.value.match(reply) == KeywordAction.hide;
   }

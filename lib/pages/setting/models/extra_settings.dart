@@ -15,12 +15,15 @@ import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models/common/sponsor_block/skip_type.dart';
 import 'package:PiliPlus/pages/common/slide/common_slide_page.dart';
 import 'package:PiliPlus/pages/home/controller.dart';
+import 'package:PiliPlus/pages/main/controller.dart';
 import 'package:PiliPlus/pages/setting/models/model.dart';
 import 'package:PiliPlus/pages/setting/widgets/slider_dialog.dart';
+import 'package:PiliPlus/services/bubble_read_service.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/android/bindings.g.dart';
 import 'package:PiliPlus/utils/desktop/window_controller.dart';
+import 'package:PiliPlus/utils/extension/get_ext.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
 import 'package:PiliPlus/utils/filtering_text.dart';
@@ -83,6 +86,19 @@ List<SettingsModel> get extraSettings => [
     onSelected: (value, setState) => GStorage.setting
         .put(SettingBoxKey.pgcSkipType, value.index)
         .whenComplete(setState),
+  ),
+  SplitModel(
+    normalModel: const NormalModel.split(
+      title: '小站已读记录',
+      subtitle: '点击配置',
+      leading: Icon(Icons.visibility_outlined),
+    ),
+    switchModel: SwitchModel.split(
+      defaultVal: false,
+      setKey: SettingBoxKey.bubbleReadEnable,
+      onChanged: (_) => BubbleReadService.notifyChanged(),
+      onTap: (context) => Get.toNamed('/bubbleReadSetting'),
+    ),
   ),
   const SwitchModel(
     title: '禁用 SSL 证书验证',
@@ -229,6 +245,7 @@ List<SettingsModel> get extraSettings => [
     leading: Icon(Icons.beach_access_outlined),
     setKey: SettingBoxKey.disableLikeMsg,
     defaultVal: false,
+    onChanged: _onDisableLikeMsgChanged,
   ),
   const SwitchModel(
     title: '启用HTTP/2',
@@ -282,7 +299,21 @@ List<SettingsModel> get extraSettings => [
     ),
 ];
 
+void _onDisableLikeMsgChanged(bool value) {
+  final controller = Get.safeFind<MainController>();
+  if (controller == null) return;
+  controller
+    ..disableLikeMsg = value
+    ..queryUnreadMsg(true);
+}
+
 void _showDownPathDialog(BuildContext context, VoidCallback setState) {
+  bool changingCache() {
+    if (!Get.find<DownloadService>().changingCache) return false;
+    SmartDialog.showToast('请先暂停下载，等待缓存操作结束后再切换目录');
+    return true;
+  }
+
   showDialog(
     context: context,
     builder: (context) => SimpleDialog(
@@ -307,7 +338,7 @@ void _showDownPathDialog(BuildContext context, VoidCallback setState) {
           onPressed: () {
             Get.back();
             final defPath = defDownloadPath;
-            if (downloadPath == defPath) return;
+            if (downloadPath == defPath || changingCache()) return;
             downloadPath = defPath;
             setState();
             Get.find<DownloadService>().initDownloadList();
@@ -325,7 +356,7 @@ void _showDownPathDialog(BuildContext context, VoidCallback setState) {
             );
             if (uri == null) return;
             final path = uri.toFilePath();
-            if (path == downloadPath) return;
+            if (path == downloadPath || changingCache()) return;
             downloadPath = path;
             setState();
             Get.find<DownloadService>().initDownloadList();

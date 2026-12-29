@@ -53,11 +53,25 @@ abstract final class DanmakuHttp {
       options: Options(contentType: Headers.formUrlEncodedContentType),
     );
 
-    if (res.data['code'] == 0) {
-      return Success(DanmakuPost.fromJson(res.data['data']));
-    } else {
-      return Error(res.data['message'], code: res.data['code']);
+    return parsePost(res.data);
+  }
+
+  static LoadingState<DanmakuPost> parsePost(Object? body) {
+    if (body case {'code': final int code}) {
+      if (code != 0) {
+        final message = (body as Map)['message'];
+        return Error(
+          message is String && message.trim().isNotEmpty
+              ? message
+              : '弹幕发送失败（$code）',
+          code: code,
+        );
+      }
+      if (body case {'data': final Map data}) {
+        return Success(DanmakuPost.fromJson(data));
+      }
     }
+    return const Error('未能确认发送结果，请先查看弹幕列表');
   }
 
   static Future<LoadingState<void>> danmakuLike({

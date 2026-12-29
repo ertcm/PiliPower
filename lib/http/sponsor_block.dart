@@ -84,19 +84,43 @@ abstract final class SponsorBlock {
     required String bvid,
     required int cid,
     CancelToken? cancelToken,
-  }) async {
-    final res = await _get(
-      SponsorBlockApi.skipSegments,
+  }) {
+    // A settings change during the request must not switch mirrors mid-read.
+    final url = _api(SponsorBlockApi.skipSegments);
+    return loadSegments(
+      cid,
+      (withCid) => Request().get(
+        url,
+        cancelToken: cancelToken,
+        queryParameters: {'videoID': bvid, if (withCid) 'cid': cid},
+        options: _options,
+      ),
       cancelToken: cancelToken,
-      queryParameters: {'videoID': bvid, 'cid': cid},
     );
+  }
 
-    if (res.statusCode == 200) {
-      if (res.data case final List list) {
-        final items = SegmentItemModel.decodeList(list, cid: cid);
-        if (items.isEmpty && list.isNotEmpty) return const Error('片段数据格式异常');
-        return Success(items);
-      }
+  static Future<LoadingState<List<SegmentItemModel>>> loadSegments(
+    int cid,
+    Future<Response> Function(bool withCid) request, {
+    CancelToken? cancelToken,
+  }) async {
+    var res = await request(true);
+    final status = res.statusCode ?? 0;
+    final fallback = status >= 500 && status < 600;
+    if (fallback && cancelToken?.isCancelled != true) {
+      res = await request(false);
+    }
+    if (res.statusCode == 200 && res.data is List) {
+      // Older CID-specific responses may omit the CID. BV-wide results must
+      // identify their part explicitly or a mark can skip the wrong episode.
+      final rows = (res.data as List).where((row) {
+        if (row is! Map) return true; // keep malformed data distinguishable
+        final part = row['cid'];
+        return part == null ? !fallback : part.toString() == '$cid';
+      }).toList();
+      final items = SegmentItemModel.decodeList(rows, cid: cid);
+      if (items.isEmpty && rows.isNotEmpty) return const Error('片段数据格式异常');
+      return Success(items);
     }
     return _getErrMsg(res);
   }

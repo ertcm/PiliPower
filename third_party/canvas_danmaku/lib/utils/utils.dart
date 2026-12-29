@@ -163,32 +163,22 @@ abstract final class DmUtils {
 
     if (strokeWidth != 0) {
       final builder = ui.ParagraphBuilder(_paragraphStyle(fontWeight));
-      if (!content.isColorful && content.count == null) {
-        builder.pushStyle(_outlineStyle(fontSize, strokeWidth));
-      } else {
+      if (content.count case final count?) {
         final strokePaint = Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = strokeWidth
           ..color = _black;
-        if (content.isColorful) {
-          strokePaint.shader = const LinearGradient(
-            colors: [_pink, _blue],
-          ).createShader(Rect.fromLTWH(0, 0, w, h));
-        }
-        if (content.count case final count?) {
-          builder
-            ..pushStyle(
-              ui.TextStyle(
-                fontSize: fontSize * 0.6,
-                foreground: strokePaint,
-              ),
-            )
-            ..addText('($count)')
-            ..pop();
-        }
-        builder.pushStyle(
-          ui.TextStyle(fontSize: fontSize, foreground: strokePaint),
-        );
+        builder
+          ..pushStyle(
+            ui.TextStyle(fontSize: fontSize * 0.6, foreground: strokePaint),
+          )
+          ..addText('($count)')
+          ..pop()
+          ..pushStyle(
+            ui.TextStyle(fontSize: fontSize, foreground: strokePaint),
+          );
+      } else {
+        builder.pushStyle(_outlineStyle(fontSize, strokeWidth));
       }
       builder.addText(content.text);
       final strokeParagraph = builder.build()
@@ -198,7 +188,30 @@ abstract final class DmUtils {
       strokeParagraph.dispose();
     }
 
-    canvas.drawParagraph(contentParagraph, offset);
+    if (content.isColorful) {
+      // Apply the gradient to the fill, even with outlines disabled. Keep
+      // the original paragraph for measuring the exact layout and advances.
+      final fill = Paint()
+        ..shader = const LinearGradient(
+          colors: [_pink, _blue],
+        ).createShader(Rect.fromLTWH(0, 0, w, h));
+      final builder = ui.ParagraphBuilder(_paragraphStyle(fontWeight));
+      if (content.count case final count?) {
+        builder
+          ..pushStyle(ui.TextStyle(fontSize: fontSize * .6, foreground: fill))
+          ..addText('($count)')
+          ..pop();
+      }
+      builder
+        ..pushStyle(ui.TextStyle(fontSize: fontSize, foreground: fill))
+        ..addText(content.text);
+      final gradient = builder.build()
+        ..layout(const ui.ParagraphConstraints(width: double.infinity));
+      canvas.drawParagraph(gradient, offset);
+      gradient.dispose();
+    } else {
+      canvas.drawParagraph(contentParagraph, offset);
+    }
 
     if (content.selfSend) {
       w += 4;

@@ -10,11 +10,18 @@ PiliPower 是基于 [PiliPlus 手机版](https://github.com/bggRGjQaUbCoE/PiliPl
 
 Android 7.0 及以上，通用 APK 包含 arm64-v8a、armeabi-v7a 和 x86_64。包名 `com.pilipower.app`，可与原版及电视版共存。
 
+**[2.3.3 更新说明](https://github.com/ertcm/PiliPower/releases/tag/v2.3.3)** · [完整更新记录](CHANGELOG.md)
+
+- **推荐页** 点 UP 主名字进主页，点封面或标题进视频。普通视频卡片增加投稿日期，可在「外观设置」调整卡片间距。
+- **合集** 在简介中切换上一集、下一集，点合集名选集。「播放器设置 → 合集播完自动切换下一集」可选择跟随播放顺序、播完本集停止或自动播放下一集。
+- **弹幕** 在「弹幕设置 → 弹幕发送预设」保存常用的位置、字号和颜色。也可以在发送面板直接点「设为默认」。修复部分横竖屏、暂停和满轨场景下本人弹幕不显示的问题。
+- **评论与动态** 在「评论设置」开启本地推广评论折叠。投票可选择只隐藏卡片或屏蔽整条内容。
+
 [2.3.2 特别关注、评论与扫码修复](https://github.com/ertcm/PiliPower/releases/tag/v2.3.2) · [2.3.1 通知与更新说明](https://github.com/ertcm/PiliPower/releases/tag/v2.3.1) · [2.3.0 评论过滤指南](PILIPOWER.md#ai-评论过滤) · [设置入口、通知限制和上游贡献](PILIPOWER.md#226-的使用入口)
 
 ## 和 PiliPlus 手机版有什么区别？
 
-以下对照 [PiliPlus 8800b6e05](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/8800b6e05) 与 PiliPower 2.3.2。上游后续版本可能已有相似改进。PiliPower 保留了原版的手机触屏界面、MPV 播放器、账号体系和视频详情页。以下是这个下游版本累积的改动。
+以下对照 [PiliPlus 8800b6e05](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/8800b6e05) 与 PiliPower 2.3.3。上游后续版本可能已有相似改进。PiliPower 保留了原版的手机触屏界面、MPV 播放器、账号体系和视频详情页。以下是这个下游版本累积的改动。
 
 | 场景 | 原版基础 | PiliPower 的改进 |
 | --- | --- | --- |

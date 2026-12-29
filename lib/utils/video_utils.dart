@@ -22,7 +22,7 @@ import 'package:PiliPlus/utils/storage_pref.dart';
 
 typedef SelectedStreams = ({
   VideoItem video,
-  VideoDecodeFormatType codec,
+  VideoDecodeFormatType? codec,
   String videoUrl,
   String audioUrl,
   AudioQuality? audio,
@@ -272,39 +272,50 @@ abstract final class VideoUtils {
     }
   }
 
-  static VideoDecodeFormatType selectCodec(
-    Iterable<String> codecs,
-    List<VideoDecodeFormatType> preferCodecs,
+  static Map<VideoDecodeFormatType, VideoItem> tracksForQuality(
+    Iterable<VideoItem> videoList,
+    int quality,
   ) {
-    if (preferCodecs.isNotEmpty) {
-      int bestIndex = preferCodecs.length;
-      for (final e in codecs) {
-        for (int i = 0; i < bestIndex; i++) {
-          if (preferCodecs[i].codes.any(e.startsWith)) {
-            bestIndex = i;
-            if (bestIndex == 0) {
-              return preferCodecs[0];
-            }
-            break;
-          }
+    final tracks = <VideoDecodeFormatType, VideoItem>{};
+    for (final video in videoList) {
+      if (video.id != quality) continue;
+      final codec = video.codecs;
+      if (codec == null) continue;
+      for (final format in VideoDecodeFormatType.values) {
+        if (format.codes.any(codec.startsWith)) {
+          tracks.putIfAbsent(format, () => video);
+          break;
         }
       }
-      if (bestIndex < preferCodecs.length) {
-        return preferCodecs[bestIndex];
-      }
     }
-    for (final code in codecs) {
-      for (final type in VideoDecodeFormatType.values) {
-        if (type.codes.any(code.startsWith)) return type;
-      }
+    return tracks;
+  }
+
+  static (VideoDecodeFormatType?, VideoItem) selectTrack(
+    List<VideoItem> videos,
+    int quality,
+    List<VideoDecodeFormatType> preferred, {
+    VideoDecodeFormatType? manual,
+  }) {
+    final tracks = tracksForQuality(videos, quality);
+    // Keep a playable stream even if the service omits or adds a codec name.
+    if (tracks.isEmpty) {
+      return (null, videos.firstWhere((video) => video.id == quality));
     }
-    return VideoDecodeFormatType.AVC;
+    if (manual != null && tracks.containsKey(manual)) {
+      return (manual, tracks[manual]!);
+    }
+    final selected = preferred.firstWhere(
+      tracks.containsKey,
+      orElse: () => tracks.keys.first,
+    );
+    return (selected, tracks[selected]!);
   }
 
   static (
     int targetQuality,
     FormatItem targetFormat,
-    VideoDecodeFormatType targetDecode,
+    VideoDecodeFormatType? targetDecode,
     VideoItem targetVideo,
   )
   findTargetVideo(
@@ -320,22 +331,14 @@ abstract final class VideoUtils {
     final targetQuality = videoList
         .findTargetMedia((e) => e.id, preferQuality)
         .id;
-    final candidates = videoList.where((e) => e.id == targetQuality);
     final targetFormat = supportFormats.firstWhere(
       (e) => e.quality == targetQuality,
       orElse: () => FormatItem(quality: targetQuality),
     );
-    final codecs = candidates
-        .map((e) => e.codecs)
-        .nonNulls
-        .where((c) => c.isNotEmpty);
-    final targetDecode = selectCodec(
-      codecs.isNotEmpty ? codecs : targetFormat.codecs ?? const [],
+    final (targetDecode, targetVideo) = selectTrack(
+      videoList,
+      targetQuality,
       preferCodecs,
-    );
-    final targetVideo = candidates.firstWhere(
-      (e) => targetDecode.codes.any((e.codecs ?? '').startsWith),
-      orElse: () => candidates.first,
     );
     return (targetVideo.id, targetFormat, targetDecode, targetVideo);
   }

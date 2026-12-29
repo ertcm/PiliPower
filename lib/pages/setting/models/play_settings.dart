@@ -202,6 +202,13 @@ List<SettingsModel> get playSettings => [
     defaultVal: true,
   ),
   const SwitchModel(
+    title: '隐藏评论区投票',
+    subtitle: '隐藏视频和动态评论区的投票卡片及选项，保留评论正文',
+    leading: Icon(Icons.how_to_vote),
+    setKey: SettingBoxKey.hideVote,
+    defaultVal: false,
+  ),
+  const SwitchModel(
     title: '显示视频分段信息',
     leading: Icon(CustomIcons.view_headline_rotate_90),
     setKey: SettingBoxKey.showViewPoints,
@@ -411,6 +418,15 @@ List<SettingsModel> get playSettings => [
     items: PlayRepeat.values,
     onSelected: (value, setState) => GStorage.video
         .put(VideoBoxKey.playRepeat, value.index)
+        .whenComplete(setState),
+  ),
+  PopupModel(
+    title: '合集播完自动切换下一集',
+    leading: const Icon(Icons.skip_next_outlined),
+    value: () => Pref.seasonPlayback,
+    items: SeasonPlayback.values,
+    onSelected: (value, setState) => GStorage.setting
+        .put(SettingBoxKey.seasonPlayback, value.index)
         .whenComplete(setState),
   ),
   const SwitchModel(

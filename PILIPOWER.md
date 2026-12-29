@@ -1,6 +1,17 @@
 # PiliPower 手机版
 
-PiliPower 2.3.2 基于 [PiliPlus 手机版 8800b6e05](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/8800b6e05)。它保留手机端的触屏操作、MPV 播放器、账号体系和视频详情页，移植了 [PiliPlus TV 的部分共享修复](https://github.com/ertcm/PiliPlus/tree/android-tv)，针对手机播放生命周期单独处理。原项目许可见 [GPL v3](LICENSE)。本地维护的弹幕渲染器及来源见 [canvas_danmaku](third_party/canvas_danmaku/README.md)。
+PiliPower 2.3.3 基于 [PiliPlus 手机版 8800b6e05](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/8800b6e05)。它保留手机端的触屏操作、MPV 播放器、账号体系和视频详情页，移植了 [PiliPlus TV 的部分共享修复](https://github.com/ertcm/PiliPlus/tree/android-tv)，针对手机播放生命周期单独处理。原项目许可见 [GPL v3](LICENSE)。本地维护的弹幕渲染器及来源见 [canvas_danmaku](third_party/canvas_danmaku/README.md)。
+
+## 2.3.3 使用说明
+
+- **推荐页** 点 UP 主名字进入主页，点封面或标题播放视频。卡片在播放量旁显示投稿日期。当推荐源缺少日期时，只为停留在屏幕内的普通视频补查公开资料。查不到就留空。可在「外观设置 → 首页推荐卡片间距」调整留白和间距。
+- **弹幕发送** 在「设置 → 弹幕设置 → 弹幕发送预设」选择顶部、滚动或底部，搭配字号和颜色后保存。也可在视频发送面板点样式图标，选好后点「设为默认」。普通颜色支持自定义 RGB，会员渐变色按当前账号权限显示。已设置预设时，临时更改只影响本次发送，未发出的草稿保留所选样式。
+- **本人弹幕显示** 修复横竖屏下暂停发送、顶部轨道已满或播放控件遮挡时本人弹幕不易看见的问题。已确认的本人弹幕优先显示，保留总开关和透明度设置。当前视频内回退重播会补齐分段缓存里缺失的本人弹幕并按 ID 去重，撤回成功后停止补显。
+- **合集** 在视频简介中的合集栏点上一集、下一集，点合集名打开选集。「播放器设置 → 合集播完自动切换下一集」可选跟随播放顺序、播完本集停止、自动播放下一集。默认跟随播放顺序。多 P 稿件优先处理当前稿件的分 P，单集循环与「播放全部」队列保留各自的规则。
+- **评论和动态** 在「评论设置」开启「折叠推广与引流评论」后，命中规则的评论可单独展开。这套本地规则不要求下载 AI 模型。屏蔽投票动态、屏蔽投票评论、隐藏评论区投票卡片可在动态、评论和播放器设置分别控制。动态话题行可独立关闭。
+- **搜索与管理** 输入完整 AV 或 BV 号会显示直达视频按钮。可单独选择发布时间的结束日期。本地黑名单支持一行一个 UID 批量粘贴。账号切换窗口增加头像。「其它设置 → 小站已读记录」可选单次或持久保存并设置阅读时长。
+- **播放与下载** 改进按实际音视频轨道选择编码、线路超时恢复、音频焦点、预览图内存和缓存续传。复制番剧链接时，可选择是否附带当前进度。直播间支持长按点赞。
+- **其他修复** 包括评论译文显示、中文输入法组词、窄屏点赞按钮、查看大图时的重复加载、动态翻页、列表重试及密码和扫码登录。
 
 ## 安装与迁移
 
@@ -120,6 +131,31 @@ Android 10 及以上也可点「保存并分享」，将图片保留在系统相
 无需安装官方客户端或自备服务器。Android 定期安排后台联网检查，无需常驻，检查时仍需系统短暂启动 PiliPower。只开启精选推荐时，非精选时段的定时任务跳过 Flutter 引擎启动。ColorOS 可以在通知中心显示提醒，当前版本未接入 OPPO PUSH。省电策略、网络和调度间隔可能让提醒延迟或错过整个时段。若经常错过，可缩短后台检查间隔，并检查 ColorOS 和 Thanox 是否允许后台启动。强行停止应用后需重新打开。可点「发送测试通知」检查权限，两类通知都关闭后会取消周期任务。
 
 **扫码授权**只识别受支持的哔哩哔哩登录地址，不打开二维码中的任意链接。照片留在本机处理，授权请求只发至哔哩哔哩账户服务。缺少授权所需信息时请先使用扫码方式登录 PiliPower。若服务端要求额外身份验证，请使用哔哩哔哩官方客户端完成。请勿扫描他人发来的登录二维码。
+
+## 2.3.3 的上游来源
+
+本版按功能移植 [PiliPlus 主线截至 4c1647462 的部分更新](https://github.com/bggRGjQaUbCoE/PiliPlus/compare/8800b6e05...4c1647462)，包括极验登录、直播点赞、图片、评论、搜索、分享和无障碍布局改动。以下是移植或参考的开放 PR，代码保留原项目 GPL v3 许可及贡献者归属。涉及同一模块的修复已按 PiliPower 的实现调整。推广评论折叠参考 [#3810](https://github.com/bggRGjQaUbCoE/PiliPlus/pull/3810) 的功能设计，规则独立编写。
+
+- [#3890](https://github.com/bggRGjQaUbCoE/PiliPlus/pull/3890) · tobegold574 · 1fa25ce1e
+- [#3888](https://github.com/bggRGjQaUbCoE/PiliPlus/pull/3888) · MiohalationM · 3031881f6
+- [#3884](https://github.com/bggRGjQaUbCoE/PiliPlus/pull/3884) · AoiAihana · 96f7a4431
+- [#3883](https://github.com/bggRGjQaUbCoE/PiliPlus/pull/3883) · xiaquwan1001 · 9fc78f5a3
+- [#3876](https://github.com/bggRGjQaUbCoE/PiliPlus/pull/3876) · MiohalationM · 0e8d2a13e
+- [#3866](https://github.com/bggRGjQaUbCoE/PiliPlus/pull/3866) · a2722 · 72164e7b9
+- [#3820](https://github.com/bggRGjQaUbCoE/PiliPlus/pull/3820) · qwe795138426 · ac70b6591
+- [#3819](https://github.com/bggRGjQaUbCoE/PiliPlus/pull/3819) · qwe795138426 · 406e34682
+- [#3818](https://github.com/bggRGjQaUbCoE/PiliPlus/pull/3818) · qwe795138426 · c933394cb
+- [#3817](https://github.com/bggRGjQaUbCoE/PiliPlus/pull/3817) · qwe795138426 · d0b9e4bc6
+- [#3816](https://github.com/bggRGjQaUbCoE/PiliPlus/pull/3816) · qwe795138426 · 12970f346
+- [#3814](https://github.com/bggRGjQaUbCoE/PiliPlus/pull/3814) · qwe795138426 · e4356a0dd
+- [#3813](https://github.com/bggRGjQaUbCoE/PiliPlus/pull/3813) · qwe795138426 · 2619151ea
+- [#3811](https://github.com/bggRGjQaUbCoE/PiliPlus/pull/3811) · qwe795138426 · 7c0432980
+- [#3809](https://github.com/bggRGjQaUbCoE/PiliPlus/pull/3809) · qwe795138426 · 5408fa47b
+- [#3803](https://github.com/bggRGjQaUbCoE/PiliPlus/pull/3803) · AoiAihana · 4f39f62ab
+- [#3794](https://github.com/bggRGjQaUbCoE/PiliPlus/pull/3794) · SuYoHu · bd2bff3e6
+- [#3788](https://github.com/bggRGjQaUbCoE/PiliPlus/pull/3788) · cmx00 · a6defb927
+- [#3787](https://github.com/bggRGjQaUbCoE/PiliPlus/pull/3787) · cmx00 · 5caf41d4d
+- [#3570](https://github.com/bggRGjQaUbCoE/PiliPlus/pull/3570) · AoiAihana · 6d03e472f
 
 ## 参考的上游改动与许可
 

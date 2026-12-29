@@ -7,6 +7,7 @@ import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/models/common/reply/keyword_rules.dart';
 import 'package:PiliPlus/pages/setting/pages/reply_keywords.dart';
+import 'package:PiliPlus/pages/video/reply/widgets/promotion_gate.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/reply_item_grpc.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/zan_grpc.dart';
 import 'package:PiliPlus/utils/request_utils.dart';
@@ -165,6 +166,59 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('toggle between translated and original comment text', (
+    tester,
+  ) async {
+    final reply = ReplyInfo(
+      id: Int64(106),
+      content: Content(message: 'original'),
+      translatedContent: Content(message: '译文'),
+      replyControl: ReplyControl(
+        translationSwitch: .TRANSLATION_SWITCH_SHOW_TRANSLATION,
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: ReplyItemGrpc(replyItem: reply, replyLevel: 1)),
+      ),
+    );
+    await tester.pump();
+    String? visible() =>
+        tester.widget<TextMore>(find.byType(TextMore)).textSpan?.toPlainText();
+    expect(visible(), 'original');
+    await tester.tap(find.text('翻译'));
+    await tester.pumpAndSettle();
+    expect(visible(), '译文');
+    await tester.tap(find.text('原文'));
+    await tester.pumpAndSettle();
+    expect(visible(), 'original');
+  });
+
+  testWidgets('promotion folding is opt-in, reversible and preserves content', (
+    tester,
+  ) async {
+    final reply = ReplyInfo(
+      id: Int64(107),
+      mid: Int64(55),
+      content: Content(message: '私信我免费领资料'),
+    );
+    addTearDown(() => PromotionGate.enabled.value = false);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: ReplyItemGrpc(replyItem: reply, replyLevel: 1)),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(TextMore), findsOneWidget);
+    PromotionGate.enabled.value = true;
+    await tester.pumpAndSettle();
+    expect(find.byType(TextMore), findsNothing);
+    await tester.tap(find.textContaining('疑似私信或主页引流'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextMore), findsOneWidget);
+    expect(reply.content.message, '私信我免费领资料');
+  });
+
   testWidgets('narrow reply still shows the name, actions and conversation', (
     tester,
   ) async {
@@ -182,7 +236,7 @@ void main() {
     );
     var replies = 0;
     var conversations = 0;
-    const widths = [288.0, 320.0, 360.0, 412.0];
+    const widths = [240.0, 288.0, 320.0, 360.0, 412.0];
     for (final width in widths) {
       await tester.pumpWidget(
         MaterialApp(
@@ -209,13 +263,16 @@ void main() {
       expect(tester.takeException(), isNull);
       final name = tester.getTopLeft(find.text(author));
       final message = tester.getTopLeft(find.byType(TextMore));
-      expect(message.dx, name.dx);
-      expect(message.dx, 58);
+      if (width >= 288) {
+        expect(message.dx, name.dx);
+        expect(message.dx, 58);
+      }
       final votes = tester.getRect(find.byType(ZanButtonGrpc));
       expect(votes.right, lessThanOrEqualTo(width));
       for (final text in ['回复', label, '查看对话']) {
         final rect = tester.getRect(find.text(text));
-        expect(rect.right, lessThanOrEqualTo(votes.left));
+        expect(rect.overlaps(votes), isFalse);
+        expect(rect.right, lessThanOrEqualTo(width));
         expect(
           rect.bottom,
           lessThanOrEqualTo(tester.getTopLeft(find.byType(Divider)).dy),

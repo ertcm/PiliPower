@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:PiliPlus/http/download.dart';
 import 'package:PiliPlus/http/init.dart';
@@ -111,6 +112,7 @@ void main() {
   late Directory scratch;
   final requests = <String>[];
   final ranges = <String, String>{};
+  final streams = <String, StreamController<Uint8List>>{};
   setUpAll(() async {
     scratch = await Directory.systemTemp.createTemp('piliplus-offline-');
     appSupportDirPath = scratch.path;
@@ -127,13 +129,11 @@ void main() {
         onRequest: (o, h) {
           requests.add(o.uri.path);
           ranges[o.uri.path] = o.headers['range'].toString();
-          final body = ResponseBody.fromBytes(
-            [1, 2],
-            200,
-            headers: {
-              'content-length': ['2'],
-            },
-          );
+          final stream = streams[o.uri.path];
+          final headers = {'content-length': ['2']};
+          final body = stream == null
+              ? ResponseBody.fromBytes([1, 2], 200, headers: headers)
+              : ResponseBody(stream.stream, 200, headers: headers);
           h.resolve(
             Response<ResponseBody>(
               requestOptions: o,
@@ -148,6 +148,7 @@ void main() {
   setUp(() async {
     requests.clear();
     ranges.clear();
+    streams.clear();
     downloadPath = (await scratch.createTemp('多段 缓存#')).path;
   });
   tearDownAll(() async {
@@ -328,8 +329,60 @@ void main() {
     await _until(
       () => service.downloadList.isNotEmpty && service.curCid == null,
     );
-    expect(ranges, {'/1/video': 'bytes=0-', '/1/audio': 'bytes=2-'});
+    // A changed representation requests the entire file without Range.
+    expect(ranges, {'/1/video': 'null', '/1/audio': 'bytes=2-'});
     expect(service.downloadList.single.totalBytes, 4);
+  });
+
+  for (final failedTrack in ['video', 'audio']) {
+    test('a failed $failedTrack cancels a stalled peer and keeps the previous index', () async {
+      final entry = await _fixture(4);
+      final index = File(path.join(entry.entryDirPath, '64', 'index.json'));
+      await index.writeAsString('previous');
+      await _fixture(5);
+      for (final track in ['video', 'audio']) {
+        streams['/4/$track'] = StreamController<Uint8List>();
+      }
+      final service = _Queue()..initDownloadList();
+      await service.waitForCurrentScan();
+      final first = service.waitDownloadQueue.firstWhere((e) => e.cid == 4);
+      await service.queueDownload(first);
+      await _until(() => streams.values.every((s) => s.hasListener));
+      streams['/4/$failedTrack']!.addError(const FormatException('bad media'));
+      await _until(() => service.downloadList.length == 1 && service.curCid == null);
+      expect(service.downloadList.single.cid, 5);
+      expect(first.status, failedTrack == 'audio'
+          ? DownloadStatus.failDownloadAudio : DownloadStatus.failDownload);
+      expect(streams.values.every((s) => !s.hasListener), isTrue);
+      expect(await index.readAsString(), 'previous');
+      for (final s in streams.values) {
+        await s.close();
+      }
+    });
+  }
+
+  test('pause drains both stalled writers before restarting the same CID', () async {
+    await _fixture(6);
+    for (final track in ['video', 'audio']) {
+      streams['/6/$track'] = StreamController<Uint8List>();
+    }
+    final service = _Queue()..initDownloadList();
+    await service.waitForCurrentScan();
+    final entry = service.waitDownloadQueue.single;
+    await service.queueDownload(entry);
+    await _until(() => streams.values.every((s) => s.hasListener));
+    await service.cancelDownload(isDelete: false, downloadNext: false)
+        .timeout(const Duration(seconds: 2));
+    expect(entry.status, DownloadStatus.pause);
+    expect(streams.values.every((s) => !s.hasListener), isTrue);
+    for (final s in streams.values) {
+      await s.close();
+    }
+    streams.clear();
+    await service.queueDownload(entry);
+    await _until(() => service.downloadList.length == 1);
+    expect(service.downloadList.single, same(entry));
+    expect(service.resolved, [6, 6]);
   });
 
   test('late media resolution cannot restart a paused transfer', () async {

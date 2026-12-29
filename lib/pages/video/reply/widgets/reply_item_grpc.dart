@@ -36,6 +36,7 @@ import 'package:PiliPlus/pages/setting/pages/reply_insight.dart';
 import 'package:PiliPlus/pages/setting/pages/reply_keywords.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/filtered_reply.dart';
+import 'package:PiliPlus/pages/video/reply/widgets/promotion_gate.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/reply_header_layout.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/reply_layout.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/reply_threaded_indent_box.dart';
@@ -264,17 +265,21 @@ class ReplyItemGrpc extends StatelessWidget {
         if (reason != null) return _styled(action, _buildRow(context));
         return _styled(
           action,
-          FilteredReply(
+          PromotionGate(
             item: replyItem,
             up: upMid?.toInt(),
-            builder: _buildRow,
-            preview: replyLevel == 1 && replyItem.count != .ZERO
-                ? (context) => _replyItemRow(
-                    context,
-                    ColorScheme.of(context),
-                    replyItem.replies,
-                  )
-                : null,
+            child: FilteredReply(
+              item: replyItem,
+              up: upMid?.toInt(),
+              builder: _buildRow,
+              preview: replyLevel == 1 && replyItem.count != .ZERO
+                  ? (context) => _replyItemRow(
+                      context,
+                      ColorScheme.of(context),
+                      replyItem.replies,
+                    )
+                  : null,
+            ),
           ),
         );
       },
@@ -356,7 +361,7 @@ class ReplyItemGrpc extends StatelessWidget {
 
       final replyControl = replyItem.replyControl;
 
-      vote = replyControl.hasVoteOption()
+      vote = !Pref.hideVote && replyControl.hasVoteOption()
           ? _buildVoteOption(colorScheme, replyControl.voteOption)
           : null;
 
@@ -391,7 +396,9 @@ class ReplyItemGrpc extends StatelessWidget {
             _buildMessage(
               context,
               colorScheme,
-              replyItem.content,
+              replyControl.showTranslation && replyItem.hasTranslatedContent()
+                  ? replyItem.translatedContent
+                  : replyItem.content,
               replyControl,
             ),
           ],
@@ -677,51 +684,63 @@ class ReplyItemGrpc extends StatelessWidget {
       );
     }
 
-    return Row(
+    final actions = Wrap(
       spacing: 2,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Expanded(
-          child: Wrap(
-            spacing: 2,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (onReply != null)
-                _replyTextButton(
-                  label: '回复',
-                  textStyle: textStyle,
-                  icon: Icon(
-                    Icons.reply,
-                    size: 18,
-                    color: colorScheme.outline.withValues(alpha: 0.8),
-                  ),
-                  onPressed: () {
-                    feedBack();
-                    onReply!(replyItem);
-                  },
-                ),
-              if (replyControl.translationSwitch ==
-                  .TRANSLATION_SWITCH_SHOW_TRANSLATION)
-                _buildTranslateBtn(
-                  context,
-                  colorScheme,
-                  replyControl,
-                  textStyle,
-                )
-              else if (replyControl.cardLabels.isNotEmpty)
-                Text(
-                  dialogBtn != null
-                      ? replyControl.cardLabels.first.textContent
-                      : replyControl.cardLabels
-                            .map((e) => e.textContent)
-                            .join('  '),
-                  style: textStyle.copyWith(color: colorScheme.secondary),
-                ),
-              ?dialogBtn,
-            ],
+        if (onReply != null)
+          _replyTextButton(
+            label: '回复',
+            textStyle: textStyle,
+            icon: Icon(
+              Icons.reply,
+              size: 18,
+              color: colorScheme.outline.withValues(alpha: 0.8),
+            ),
+            onPressed: () {
+              feedBack();
+              onReply!(replyItem);
+            },
           ),
-        ),
-        ZanButtonGrpc(replyItem: replyItem),
+        if (replyControl.translationSwitch ==
+            .TRANSLATION_SWITCH_SHOW_TRANSLATION)
+          _buildTranslateBtn(
+            context,
+            colorScheme,
+            replyControl,
+            textStyle,
+          )
+        else if (replyControl.cardLabels.isNotEmpty)
+          Text(
+            dialogBtn != null
+                ? replyControl.cardLabels.first.textContent
+                : replyControl.cardLabels.map((e) => e.textContent).join('  '),
+            style: textStyle.copyWith(color: colorScheme.secondary),
+          ),
+        ?dialogBtn,
       ],
+    );
+    final votes = ZanButtonGrpc(replyItem: replyItem);
+    final textWidth = MediaQuery.textScalerOf(context).scale(12);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // A long vote count must not starve the conversation button of width.
+        if (constraints.maxWidth < 92 + textWidth * 9) {
+          return OverflowBar(
+            alignment: .spaceBetween,
+            overflowAlignment: .end,
+            spacing: 4,
+            children: [actions, votes],
+          );
+        }
+        return Row(
+          spacing: 2,
+          children: [
+            Expanded(child: actions),
+            votes,
+          ],
+        );
+      },
     );
   }
 
@@ -783,63 +802,67 @@ class ReplyItemGrpc extends StatelessWidget {
     if (action == KeywordAction.hide) return const SizedBox.shrink();
     return _styled(
       action,
-      FilteredReply(
+      PromotionGate(
         item: childReply,
         up: upMid?.toInt(),
-        inline: true,
-        builder: (context) => InkWell(
-          borderRadius: borderRadius,
-          onTap: () => replyReply?.call(replyItem, childReply.id.toInt()),
-          onLongPress: showMore,
-          onSecondaryTap: PlatformUtils.isMobile ? null : showMore,
-          child: Padding(
-            padding: padding,
-            child: TextEllipsis.rich(
-              style: TextStyle(
-                height: 1.6,
-                fontSize: 14,
-                color: colorScheme.onSurface.withValues(alpha: 0.85),
-              ),
-              overflow: TextOverflow.ellipsis,
-              maxLines: 2,
-              TextSpan(
-                children: [
-                  TextSpan(
-                    text: childReply.member.name,
-                    style: TextStyle(color: colorScheme.primary),
-                    recognizer: NoDeadlineTapGestureRecognizer()
-                      ..onTap = () {
-                        feedBack();
-                        Get.toNamed(
-                          '/member?mid=${childReply.member.mid}',
-                        );
-                      },
-                  ),
-                  if (childReply.mid == upMid) ...[
-                    const TextSpan(text: ' '),
-                    const WidgetSpan(
-                      alignment: .middle,
-                      child: PBadge(
-                        text: 'UP',
-                        size: .small,
-                        isStack: false,
-                        fontSize: 9,
-                        textScaleFactor: 1,
-                      ),
+        child: FilteredReply(
+          item: childReply,
+          up: upMid?.toInt(),
+          inline: true,
+          builder: (context) => InkWell(
+            borderRadius: borderRadius,
+            onTap: () => replyReply?.call(replyItem, childReply.id.toInt()),
+            onLongPress: showMore,
+            onSecondaryTap: PlatformUtils.isMobile ? null : showMore,
+            child: Padding(
+              padding: padding,
+              child: TextEllipsis.rich(
+                style: TextStyle(
+                  height: 1.6,
+                  fontSize: 14,
+                  color: colorScheme.onSurface.withValues(alpha: 0.85),
+                ),
+                overflow: TextOverflow.ellipsis,
+                maxLines: 2,
+                TextSpan(
+                  children: [
+                    TextSpan(
+                      text: childReply.member.name,
+                      style: TextStyle(color: colorScheme.primary),
+                      recognizer: NoDeadlineTapGestureRecognizer()
+                        ..onTap = () {
+                          feedBack();
+                          Get.toNamed(
+                            '/member?mid=${childReply.member.mid}',
+                          );
+                        },
                     ),
-                    const TextSpan(text: ' '),
+                    if (childReply.mid == upMid) ...[
+                      const TextSpan(text: ' '),
+                      const WidgetSpan(
+                        alignment: .middle,
+                        child: PBadge(
+                          text: 'UP',
+                          size: .small,
+                          isStack: false,
+                          fontSize: 9,
+                          textScaleFactor: 1,
+                        ),
+                      ),
+                      const TextSpan(text: ' '),
+                    ],
+                    if (childReply.root == childReply.parent)
+                      const TextSpan(text: ': ')
+                    else if (childReply.mid != upMid)
+                      const TextSpan(text: ' '),
+                    _buildMessage(
+                      context,
+                      colorScheme,
+                      childReply.content,
+                      childReply.replyControl,
+                    ),
                   ],
-                  if (childReply.root == childReply.parent)
-                    const TextSpan(text: ': ')
-                  else if (childReply.mid != upMid)
-                    const TextSpan(text: ' '),
-                  _buildMessage(
-                    context,
-                    colorScheme,
-                    childReply.content,
-                    childReply.replyControl,
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -1026,15 +1049,17 @@ class ReplyItemGrpc extends StatelessWidget {
             ),
           );
         } else if (_voteRegExp.hasMatch(matchStr)) {
-          spanChildren.add(
-            TextSpan(
-              text: '投票: ${content.vote.title}',
-              style: TextStyle(color: colorScheme.primary),
-              recognizer: NoDeadlineTapGestureRecognizer()
-                ..onTap = () =>
-                    showVoteDialog(context, content.vote.id.toInt()),
-            ),
-          );
+          if (!Pref.hideVote) {
+            spanChildren.add(
+              TextSpan(
+                text: '投票: ${content.vote.title}',
+                style: TextStyle(color: colorScheme.primary),
+                recognizer: NoDeadlineTapGestureRecognizer()
+                  ..onTap = () =>
+                      showVoteDialog(context, content.vote.id.toInt()),
+              ),
+            );
+          }
         } else if (_timeRegExp.hasMatch(matchStr)) {
           matchStr = matchStr.replaceAll('：', ':');
           bool isValid = false;

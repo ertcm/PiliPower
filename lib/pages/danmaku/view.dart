@@ -12,6 +12,7 @@ import 'package:PiliPlus/pages/danmaku/segment_cache.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
+import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/danmaku_utils.dart';
 import 'package:canvas_danmaku/canvas_danmaku.dart';
 import 'package:material_ui/material_ui.dart';
@@ -146,18 +147,23 @@ class _PlDanmakuState extends State<PlDanmaku> {
       _controller?.clear();
     }
 
-    final window = _clock.advance(
-      position.inMilliseconds,
-      playerController.seekRevision,
-    );
+    final revision = playerController.seekRevision;
+    final window = _clock.advance(position.inMilliseconds, revision);
     if (window == null) return;
+    final account = Accounts.main;
+    final owner = account.isLogin ? account.mid : 0;
     final blockColorful = DanmakuOptions.blockColorful;
     final danmakuWeight = DanmakuOptions.danmakuWeight;
     for (var t = window.start; t <= window.end; t += 100) {
-      final currentDanmakuList = _plDanmakuController.getCurrentDanmaku(t);
-      if (currentDanmakuList == null) continue;
+      final currentDanmakuList = playerController.sentEchoes.at(
+        cid: widget.cid,
+        owner: owner,
+        progress: t,
+        revision: revision,
+        remote: _plDanmakuController.getCurrentDanmaku(t),
+      );
       for (DanmakuElem e in currentDanmakuList) {
-        if (e.weight < danmakuWeight) continue;
+        if (!e.isSelf && e.weight < danmakuWeight) continue;
         if (e.mode == 7) {
           if (_controller!.option.hideSpecial) continue;
           try {
@@ -178,12 +184,12 @@ class _PlDanmakuState extends State<PlDanmaku> {
           _controller!.addDanmaku(
             DanmakuContentItem(
               e.content,
-              color: blockColorful
+              color: !e.isSelf && blockColorful
                   ? Colors.white
                   : DmUtils.decimalToColor(e.color),
               type: DmUtils.getPosition(e.mode),
               isColorful:
-                  playerController.showVipDanmaku &&
+                  (e.isSelf || playerController.showVipDanmaku) &&
                   e.colorful == DmColorfulType.VipGradualColor,
               count: e.count > 1 ? e.count : null,
               selfSend: e.isSelf,

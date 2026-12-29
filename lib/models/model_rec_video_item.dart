@@ -2,6 +2,17 @@ import 'package:PiliPlus/models/model_owner.dart';
 import 'package:PiliPlus/models/model_video.dart';
 
 abstract class BaseRcmdVideoItemModel extends BaseVideoItemModel {
+  static int? publishedAt(Object? raw) {
+    final value = int.tryParse(raw?.toString() ?? '');
+    if (value == null) return null;
+    final seconds = value >= 1000000000000 ? value ~/ 1000 : value;
+    if (seconds < 1245974400 ||
+        seconds > DateTime.now().millisecondsSinceEpoch ~/ 1000 + 300) {
+      return null;
+    }
+    return seconds;
+  }
+
   String? goto;
   String? uri;
   String? rcmdReason;
@@ -21,7 +32,7 @@ class RcmdVideoItemModel extends BaseRcmdVideoItemModel {
     cover = json["pic"];
     title = json["title"];
     duration = json["duration"];
-    pubdate = json["pubdate"];
+    pubdate = BaseRcmdVideoItemModel.publishedAt(json['pubdate']);
     owner = Owner.fromJson(json["owner"]);
     stat = Stat.fromJson(json["stat"]);
     isFollowed = json["is_followed"] == 1;

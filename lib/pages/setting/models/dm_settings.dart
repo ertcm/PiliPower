@@ -2,6 +2,9 @@ import 'dart:math' show max;
 
 import 'package:PiliPlus/common/widgets/icon/custom_icons.dart';
 import 'package:PiliPlus/pages/setting/models/model.dart';
+import 'package:PiliPlus/pages/video/send_danmaku/format_picker.dart';
+import 'package:PiliPlus/pages/video/send_danmaku/send_format.dart';
+import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/filtering_text.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
@@ -20,6 +23,23 @@ List<SettingsModel> get dmSettings => [
     leading: Icon(CustomIcons.dm_settings),
     setKey: SettingBoxKey.enableShowDanmaku,
     defaultVal: true,
+  ),
+  NormalModel(
+    title: '弹幕发送预设',
+    leading: const Icon(Icons.text_format),
+    getSubtitle: () => DanmakuSendFormat.preset?.description ?? '设置默认位置、字号和颜色',
+    onTap: (context, refresh) async {
+      final value = await showDialog<DanmakuSendFormat>(
+        context: context,
+        builder: (_) => DanmakuPresetDialog(
+          initial: DanmakuSendFormat.preset ?? DanmakuSendFormat.standard,
+          vip: Accounts.isMainVip,
+        ),
+      );
+      if (value != null && await saveDanmakuPreset(value) && context.mounted) {
+        refresh();
+      }
+    },
   ),
   if (PlatformUtils.isMobile) ...[
     const SwitchModel(

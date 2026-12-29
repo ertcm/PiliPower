@@ -51,6 +51,12 @@ import 'package:hive_ce/hive.dart';
 import 'package:material_ui/material_ui.dart';
 
 abstract final class Pref {
+  static bool get foldPromotionalReplies =>
+      _setting.get(SettingBoxKey.foldPromotionalReplies, defaultValue: false);
+
+  static bool get showImageViewProgress =>
+      _setting.get(SettingBoxKey.showImageViewProgress, defaultValue: true);
+
   static final _setting = PreferenceBox(GStorage.setting);
   static final _video = PreferenceBox(GStorage.video);
   static final Box _localCache = GStorage.localCache;
@@ -181,6 +187,12 @@ abstract final class Pref {
 
   static double get smallCardWidth =>
       _setting.get(SettingBoxKey.smallCardWidth, defaultValue: 240.0);
+
+  static double get recommendMargin =>
+      _setting.get(SettingBoxKey.recommendMargin, defaultValue: 12.0);
+
+  static double get recommendGap =>
+      _setting.get(SettingBoxKey.recommendGap, defaultValue: 8.0);
 
   static double get recommendCardWidth =>
       _setting.get(SettingBoxKey.recommendCardWidth, defaultValue: 240.0);
@@ -315,6 +327,9 @@ abstract final class Pref {
 
   static bool get showDynInteraction =>
       _setting.get(SettingBoxKey.showDynInteraction, defaultValue: true);
+
+  static bool get showDynTopic =>
+      _setting.get(SettingBoxKey.showDynTopic, defaultValue: true);
 
   static double get blockLimit =>
       _setting.get(SettingBoxKey.blockLimit, defaultValue: 0.0);
@@ -531,6 +546,15 @@ abstract final class Pref {
 
   static bool get antiGoodsReply =>
       _setting.get(SettingBoxKey.antiGoodsReply, defaultValue: false);
+
+  static bool get antiVoteDyn =>
+      _setting.get(SettingBoxKey.antiVoteDyn, defaultValue: false);
+
+  static bool get antiVoteReply =>
+      _setting.get(SettingBoxKey.antiVoteReply, defaultValue: false);
+
+  static bool get hideVote =>
+      _setting.get(SettingBoxKey.hideVote, defaultValue: false);
 
   static bool get expandDynLivePanel =>
       _setting.get(SettingBoxKey.expandDynLivePanel, defaultValue: false);
@@ -919,6 +943,10 @@ abstract final class Pref {
   static double get defaultToastOp =>
       _setting.get(SettingBoxKey.defaultToastOp, defaultValue: 1.0);
 
+  static SeasonPlayback get seasonPlayback => _setting.option(
+    SettingBoxKey.seasonPlayback, SeasonPlayback.values, SeasonPlayback.inherit,
+  );
+
   static PlayRepeat get playRepeat => _video.option(
     VideoBoxKey.playRepeat,
     PlayRepeat.values,
@@ -1153,4 +1181,44 @@ abstract final class Pref {
 
   static bool get autoWearMedal =>
       _setting.get(SettingBoxKey.autoWearMedal, defaultValue: false);
+
+  // 小站帖子已读：总开关、持久模式、停留阈值（秒）
+  static bool get bubbleReadEnable =>
+      _setting.get(SettingBoxKey.bubbleReadEnable, defaultValue: false);
+
+  static set bubbleReadEnable(bool value) =>
+      _setting.put(SettingBoxKey.bubbleReadEnable, value);
+
+  /// true = 持久（读过的帖子一直显示已读）
+  /// false = 单次（退出小站页后清空）
+  static bool get bubbleReadPersistent =>
+      _setting.get(SettingBoxKey.bubbleReadPersistent, defaultValue: false);
+
+  static set bubbleReadPersistent(bool value) =>
+      _setting.put(SettingBoxKey.bubbleReadPersistent, value);
+
+  static int get bubbleReadDelay =>
+      _setting.get(SettingBoxKey.bubbleReadDelay, defaultValue: 3);
+
+  static set bubbleReadDelay(int value) =>
+      _setting.put(SettingBoxKey.bubbleReadDelay, value);
+
+  static Set<String> get bubbleReadDynIds {
+    final data = _localCache.get(
+      LocalCacheKey.bubbleReadDynIds,
+      defaultValue: <String>{},
+    );
+    // 处理 JSON 导入时可能为 List 的情况
+    if (data is List) {
+      final set = data.whereType<String>().toSet();
+      if (set.isNotEmpty) {
+        _localCache.put(LocalCacheKey.bubbleReadDynIds, set);
+      }
+      return set;
+    }
+    return data is Set<String> ? data : <String>{};
+  }
+
+  static set bubbleReadDynIds(Set<String> dynIds) =>
+      _localCache.put(LocalCacheKey.bubbleReadDynIds, dynIds);
 }

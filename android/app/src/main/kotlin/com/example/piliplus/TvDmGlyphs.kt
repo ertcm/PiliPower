@@ -13,10 +13,6 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
-internal data class TvDmMessage(
-    val text: String, val color: Int, val type: Int, val own: Boolean, val colorful: Boolean, val count: Int
-) { var itemId = 0 }
-
 internal data class TvDmStyle(val scale: Float, val font: Float, val weight: Int, val stroke: Float)
 
 /** The render thread shapes each distinct accepted line once, at texture resolution. */
@@ -42,12 +38,11 @@ internal class TvDmGlyphs(val style: TvDmStyle) {
     private val height = ceil(metrics.descent - metrics.ascent + stroke + 4).toInt()
     private val baseline = 2 + stroke / 2 - metrics.ascent
 
-    fun place(m: TvDmMessage, tracks: TvDmTracks<Bitmap>) {
-        if (tracks.rules.hidden(m.type) || m.text.isBlank()) return
+    fun place(m: TvDmMessage, tracks: TvDmTracks<Bitmap>): Boolean {
+        if (tracks.rules.rows == 0 || tracks.rules.hidden(m.type, m.own)) return false
         val hit = cache.get(m)
         if (hit != null) {
-            tracks.add(m.type, hit.width / style.scale, m.own, hit.byteCount) { hit }
-            return
+            return tracks.add(m.type, hit.width / style.scale, m.own, hit.byteCount) { hit }
         }
         val pad = 2 + stroke / 2 + if (m.own) 2 * style.scale else 0f
         val count = if (m.count > 1) "(${m.count})" else ""
@@ -57,7 +52,7 @@ internal class TvDmGlyphs(val style: TvDmStyle) {
         val measured = paint.measureText(m.text) + offset + pad * 2
         // Keep unusually long messages within the maximum texture size of older GPUs.
         val width = min(4096, ceil(measured).toInt())
-        tracks.add(m.type, width / style.scale, m.own, width * height * 4) {
+        return tracks.add(m.type, width / style.scale, m.own, width * height * 4) {
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             bitmap.density = Bitmap.DENSITY_NONE
             val canvas = Canvas(bitmap)
