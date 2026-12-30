@@ -203,7 +203,7 @@ Android 在自动模式下会区分能播放的编码和有硬件加速的编码
 
 Android 在线点播读取视频纹理时间戳，每秒最多一次。视频时间戳没有变化、音频进度推进或有足够缓冲时，首帧和后续停滞的观察时间分别为 10 秒和 8 秒。缺少有效探针时不按黑屏切换编码。一次播放最多自动恢复画面两次。手选编码不被替换，字幕、音轨与最后确认的播放位置随恢复保留。连续出画约 10 秒后可短暂记住成功编码，限同一分集、画质和解码方式，最多保存 16 项，30 分钟失效。
 
-Android 插件来自 [media_kit_video](https://github.com/bggRGjQaUbCoE/media-kit/tree/42ad16c34cd16ddc65f99cf2135aa6b5698dfb20/media_kit_video)，本地只维护 [Android 部分](third_party/media_kit_video/android) 的帧时间读取接口，保留 [MIT 许可](third_party/media_kit_video/LICENSE)。弹幕绘制和播放器代码遵循项目及对应依赖的许可。独立的 Python 诊断脚本沿用各自文件头及 [LICENSE-MITNC](LICENSE-MITNC)，不参与应用编译。
+Android 插件来自 [media_kit_video](https://github.com/bggRGjQaUbCoE/media-kit/tree/42ad16c34cd16ddc65f99cf2135aa6b5698dfb20/media_kit_video)，本地只维护 [Android 部分](third_party/media_kit_video/android) 的帧时间读取接口，保留 [MIT 许可](third_party/media_kit_video/LICENSE)。弹幕绘制和播放器代码遵循项目及对应依赖的许可。独立的 Python 诊断脚本及可选的 Windows 测试启动脚本按文件头采用 [MITNC 1.0](LICENSE-MITNC)。授权仅覆盖脚本本身，不延伸至应用、测试用例、构建依赖或处理的数据。
 
 ## Windows 构建
 

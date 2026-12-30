@@ -63,4 +63,4 @@ Android 7.0 及以上，通用 APK 包含 arm64-v8a、armeabi-v7a 和 x86_64。�
 
 ## 参与和许可
 
-欢迎提交 Issue 和 Pull Request。应用沿用 [GPL v3](LICENSE)。独立诊断工具按文件头的 [MITNC](LICENSE-MITNC) 授权。第三方代码保留各自的版权与许可，详见 [canvas_danmaku](third_party/canvas_danmaku/LICENSE) 和 [media_kit_video](third_party/media_kit_video/LICENSE)。评论过滤集成的项目、模型来源与许可见[说明](PILIPOWER.md#评论过滤来源与许可)、[过滤组件声明](assets/licenses/reply_filter.txt)和 [ONNX Runtime 声明](assets/licenses/onnxruntime.txt)。请遵守服务条款和内容授权。
+欢迎提交 Issue 和 Pull Request。应用沿用 [GPL v3](LICENSE)。仅[逐文件清单](LICENSING.md)列出的独立工具、文档及模板采用 [MITNC 1.0](LICENSE-MITNC)（MIT + NO CLAUDE）。该限制不适用于应用、APK、第三方依赖或用户提交的内容。第三方代码保留各自的版权与许可，详见 [canvas_danmaku](third_party/canvas_danmaku/LICENSE) 和 [media_kit_video](third_party/media_kit_video/LICENSE)。评论过滤集成的项目、模型来源与许可见[说明](PILIPOWER.md#评论过滤来源与许可)、[过滤组件声明](assets/licenses/reply_filter.txt)和 [ONNX Runtime 声明](assets/licenses/onnxruntime.txt)。请遵守服务条款和内容授权。

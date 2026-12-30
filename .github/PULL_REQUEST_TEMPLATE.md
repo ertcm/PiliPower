@@ -1,3 +1,7 @@
+<!--
+SPDX-FileCopyrightText: 2026 ertcm
+SPDX-License-Identifier: LicenseRef-MITNC-1.0
+-->
 ## 改动及关联 Issue
 
 ## 验证步骤与结果

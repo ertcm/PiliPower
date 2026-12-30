@@ -1,3 +1,7 @@
+<!--
+SPDX-FileCopyrightText: 2026 ertcm
+SPDX-License-Identifier: LicenseRef-MITNC-1.0
+-->
 ## PiliPower 2.3.3
 
 **推荐页可以点 UP 主名字进主页了。** 合集新增上一集、下一集和播完处理选项。发弹幕时可以保存常用的位置、字号和颜色，本版也修复了部分横竖屏场景下自己刚发的弹幕看不见的问题。

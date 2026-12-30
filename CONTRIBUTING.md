@@ -1,3 +1,7 @@
+<!--
+SPDX-FileCopyrightText: 2026 ertcm
+SPDX-License-Identifier: LicenseRef-MITNC-1.0
+-->
 # 参与 PiliPower
 
 欢迎提交 Bug、功能建议和 PR。请先搜索已有反馈，说明系统版本、应用版本、复现步骤、预期与实际表现。请勿提交凭据、个人备份、未脱敏日志、签名文件或私人截图。

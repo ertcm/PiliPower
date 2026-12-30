@@ -1,5 +1,6 @@
 # Copyright (c) 2026 ertcm
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0 (see ../LICENSE-MITNC)
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# See ../LICENSE-MITNC
 """Summarize local PiliPower VOD sessions without reprinting untrusted input."""
 import argparse
 from pathlib import Path

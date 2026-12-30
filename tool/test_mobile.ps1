@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 ertcm
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# See ../LICENSE-MITNC
 # Run the same test tree on a Windows Android build host without Visual Studio.
 # Only the temporary test project skips the optional native Windows DLL.
 [CmdletBinding()]

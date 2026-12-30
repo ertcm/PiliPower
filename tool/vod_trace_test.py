@@ -1,5 +1,6 @@
 # Copyright (c) 2026 ertcm
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0 (see ../LICENSE-MITNC)
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# See ../LICENSE-MITNC
 import unittest
 from vod_trace import summarize
 
